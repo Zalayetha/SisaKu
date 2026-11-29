@@ -1,0 +1,236 @@
+import { InMemoryVectorStore } from "@anvia/core/vector-store";
+import { describe, expect, it, vi } from "vitest";
+import { chunkMarkdownBySection } from "./chunking";
+import { loadEmissionFactorsChunks } from "./corpora";
+import { ingestChunks } from "./ingest";
+import {
+  createSearchKnowledgeTool,
+  SEARCH_KNOWLEDGE_TOOL_NAME,
+  UNTRUSTED_DATA_NOTICE,
+  type SearchKnowledgeResult,
+} from "./search-knowledge";
+import { createQdrantKnowledgeStore } from "./store";
+import { createFakeEmbeddingModel } from "./testing/fake-embedder";
+import {
+  EMBEDDING_DIMENSIONS,
+  SEARCH_TOP_K,
+  type KnowledgeMetadata,
+  type KnowledgeStore,
+} from "./types";
+
+function makeStore() {
+  return new InMemoryVectorStore<string, KnowledgeMetadata>({
+    dimensions: EMBEDDING_DIMENSIONS,
+    metric: "cosine",
+  });
+}
+
+describe("createSearchKnowledgeTool", () => {
+  it("exposes only query and optional corpus in its tool schema", async () => {
+    const tool = createSearchKnowledgeTool({
+      store: makeStore(),
+      embeddingModel: createFakeEmbeddingModel(),
+      outletId: "outlet-a",
+    });
+
+    expect(tool.name).toBe(SEARCH_KNOWLEDGE_TOOL_NAME);
+    const def = await tool.definition("");
+    const properties =
+      (def.parameters as { properties?: Record<string, unknown> }).properties ?? {};
+    expect(Object.keys(properties).sort()).toEqual(["corpus", "query"]);
+    expect(properties).not.toHaveProperty("outlet_id");
+    expect(properties).not.toHaveProperty("topK");
+    expect(properties).not.toHaveProperty("top_k");
+  });
+
+  it("locks topK to 5 and wraps returned chunks with the untrusted-data notice", async () => {
+    const store = makeStore();
+    const embeddingModel = createFakeEmbeddingModel();
+    const chunks = await loadEmissionFactorsChunks();
+    expect(chunks.length).toBeGreaterThan(SEARCH_TOP_K);
+    await ingestChunks({ store, embeddingModel, chunks });
+
+    const tool = createSearchKnowledgeTool({
+      store,
+      embeddingModel,
+      outletId: "outlet-a",
+    });
+
+    const result = (await tool.call({
+      query: "beef emission factor kg co2e production landfill",
+    })) as SearchKnowledgeResult;
+
+    expect(result.unavailable).toBeUndefined();
+    if ("chunks" in result) {
+      expect(result.notice).toBe(UNTRUSTED_DATA_NOTICE);
+      expect(result.notice.toLowerCase()).toContain("untrusted");
+      expect(result.chunks).toHaveLength(SEARCH_TOP_K);
+      expect(result.chunks[0]).toMatchObject({
+        chunk_id: "emission_factors:owid-ipcc-methodology.md#beef",
+        corpus: "emission_factors",
+        source_ref: "owid-ipcc-methodology.md#beef",
+      });
+      expect(typeof result.chunks[0]?.score).toBe("number");
+      expect(result.chunks[0]?.content).toContain("99.48");
+    } else {
+      throw new Error("Expected chunks result");
+    }
+  });
+
+  it("filters by corpus when corpus is specified", async () => {
+    const store = makeStore();
+    const embeddingModel = createFakeEmbeddingModel();
+    const chunks = [
+      ...chunkMarkdownBySection({
+        markdown: "## Rice\nRice production factor is 4.45 kg CO2e/kg.",
+        corpus: "emission_factors",
+        sourceRef: "owid.md",
+      }),
+      ...chunkMarkdownBySection({
+        markdown: "## Rice Prep\nCook rice in smaller afternoon batches.",
+        corpus: "recipes",
+        sourceRef: "nasi-putih.md",
+      }),
+    ];
+    await ingestChunks({ store, embeddingModel, chunks });
+
+    const tool = createSearchKnowledgeTool({
+      store,
+      embeddingModel,
+      outletId: "outlet-a",
+    });
+
+    const result = (await tool.call({
+      query: "rice",
+      corpus: "recipes",
+    })) as SearchKnowledgeResult;
+
+    if (!("chunks" in result)) throw new Error("Expected chunks result");
+    expect(result.chunks).toHaveLength(1);
+    expect(result.chunks[0]?.corpus).toBe("recipes");
+    expect(result.chunks[0]?.source_ref).toBe("nasi-putih.md#rice-prep");
+  });
+
+  it("enforces outlet isolation: returns shared and own outlet chunks, never another outlet's chunks", async () => {
+    const store = makeStore();
+    const embeddingModel = createFakeEmbeddingModel();
+    const chunks = [
+      ...chunkMarkdownBySection({
+        markdown: "## Shared Rule\nDonation food safety guidelines for surplus meals.",
+        corpus: "donation_rules",
+        sourceRef: "grasp.md",
+      }),
+      ...chunkMarkdownBySection({
+        markdown: "## Weekly Summary\nWarung Rina surplus summary for week 46.",
+        corpus: "weekly_reports",
+        sourceRef: "rina-w46.md",
+        outletId: "outlet-rina",
+      }),
+      ...chunkMarkdownBySection({
+        markdown:
+          "## Secret Competitor Summary\nSari Minang confidential surplus summary for week 46.",
+        corpus: "weekly_reports",
+        sourceRef: "minang-w46.md",
+        outletId: "outlet-minang",
+      }),
+    ];
+    await ingestChunks({ store, embeddingModel, chunks });
+
+    const tool = createSearchKnowledgeTool({
+      store,
+      embeddingModel,
+      outletId: "outlet-rina",
+    });
+
+    const result = (await tool.call({
+      query: "Sari Minang confidential surplus summary week 46",
+    })) as SearchKnowledgeResult;
+
+    if (!("chunks" in result)) throw new Error("Expected chunks result");
+    const ids = result.chunks.map((c) => c.chunk_id);
+    expect(ids).toContain("weekly_reports:outlet-rina:rina-w46.md#weekly-summary");
+    expect(ids).toContain("donation_rules:grasp.md#shared-rule");
+    expect(ids).not.toContain(
+      "weekly_reports:outlet-minang:minang-w46.md#secret-competitor-summary",
+    );
+  });
+
+  it("returns a clear unavailable error without throwing when embedding fails", async () => {
+    const log = vi.fn();
+    const tool = createSearchKnowledgeTool({
+      store: makeStore(),
+      embeddingModel: createFakeEmbeddingModel({ failWith: new Error("embedding timeout") }),
+      outletId: "outlet-a",
+      log,
+    });
+
+    const result = (await tool.call({ query: "beef factor" })) as SearchKnowledgeResult;
+    expect(result).toMatchObject({
+      unavailable: true,
+    });
+    expect("error" in result && result.error).toMatch(/unavailable/i);
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns a clear unavailable error without throwing when vector store search fails", async () => {
+    const log = vi.fn();
+    const failingStore: Pick<KnowledgeStore, "search"> = {
+      async search() {
+        throw new Error("ECONNREFUSED 127.0.0.1:6333");
+      },
+    };
+    const tool = createSearchKnowledgeTool({
+      store: failingStore,
+      embeddingModel: createFakeEmbeddingModel(),
+      outletId: "outlet-a",
+      log,
+    });
+
+    const result = (await tool.call({ query: "beef factor" })) as SearchKnowledgeResult;
+    expect(result).toMatchObject({
+      unavailable: true,
+    });
+    expect("error" in result && result.error).toMatch(/unavailable/i);
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe.skipIf(!process.env.QDRANT_URL)("Qdrant integration (emission_factors)", () => {
+  it("ingests emission_factors and retrieves top-5 chunks from Qdrant", async () => {
+    const qdrantUrl = process.env.QDRANT_URL!;
+    const collectionName = `knowledge_test_${Date.now()}`;
+    const handle = createQdrantKnowledgeStore({ qdrantUrl, collectionName });
+    const embeddingModel = createFakeEmbeddingModel();
+
+    try {
+      await handle.ensure();
+      const chunks = await loadEmissionFactorsChunks();
+      await ingestChunks({ store: handle.store, embeddingModel, chunks });
+
+      const tool = createSearchKnowledgeTool({
+        store: handle.store,
+        embeddingModel,
+        outletId: "outlet-integration-test",
+      });
+      const result = (await tool.call({
+        query: "IPCC landfill methane factor 1.134",
+        corpus: "emission_factors",
+      })) as SearchKnowledgeResult;
+
+      if (!("chunks" in result)) {
+        throw new Error(`Expected chunks, got error: ${result.error}`);
+      }
+      expect(result.chunks).toHaveLength(SEARCH_TOP_K);
+      expect(result.chunks.every((c) => c.corpus === "emission_factors")).toBe(true);
+      expect(result.chunks.some((c) => c.content.includes("1.134"))).toBe(true);
+    } finally {
+      const native = (await handle.client.nativeClient()) as {
+        deleteCollection?: (name: string) => Promise<unknown>;
+      };
+      if (typeof native.deleteCollection === "function") {
+        await native.deleteCollection(collectionName);
+      }
+      await handle.close();
+    }
+  });
+});
