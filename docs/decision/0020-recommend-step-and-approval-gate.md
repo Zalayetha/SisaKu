@@ -19,7 +19,7 @@ Recommend is the fourth step of the nightly pipeline (ADR 0017, issue #37, spec 
 **Usual prep from matching weekdays as the >30% baseline**
 
 - A >30% change is measured against the item's **usual prep**, not `forecasts.baseline_qty` and not a flat 14-day average. Comparing against `baseline_qty` would miss large operational drops on dry days, while a flat 14-day average would falsely flag normal weekend-vs-weekday volume swings (e.g. Saturday vs Tuesday).
-- Usual prep is the mean of `qty_prepped` from `kitchen-mcp`'s `get_prep_log` across the 4 matching weekdays before tomorrow (`target_date - 7, -14, -21, -28`) when at least 2 matching weekdays have records; otherwise the mean across the last 14 days (`business_date - 13` through `business_date`); otherwise `forecasts.baseline_qty`.
+- Usual prep is the mean of `qty_prepped` from `kitchen-mcp`'s `get_prep_log` across the 4 matching weekdays before tomorrow (`target_date - 7, -14, -21, -28`) when at least 2 matching weekdays have records; otherwise the mean across the last 14 days (`business_date - 13` through `business_date`); otherwise `forecasts.baseline_qty`. It is rounded to whole portions (`Math.max(0, Math.round(...))`), matching `prep_qty`, so rounding alone on low-volume items never trips the approval gate.
 - Approval is required when `|prep_qty - usual_prep| / usual_prep * 100 > 30` (strictly greater than 30%). When `usual_prep === 0` and `prep_qty > 0`, approval is required (`change_pct: null`); when both are `0`, no approval is required (`change_pct: 0`).
 
 **`not_required` status and single source of truth**

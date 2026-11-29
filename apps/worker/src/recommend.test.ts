@@ -285,6 +285,45 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Recommend step", () => {
     expect(rendangRec).toMatchObject({ prepQty: 20, confidence: 0.65, status: "pending" });
   });
 
+  it("does not flag approval solely from whole-portion rounding on low-volume items", async () => {
+    // Business date 2026-09-10 (Thu) -> target_date 2026-09-11 (Fri, normal dry day).
+    // Matching Fridays: 2026-08-14, 2026-08-21, 2026-08-28, 2026-09-04.
+    await db.insert(sales).values([
+      // Nasi: 2 matching Fridays [1, 2] -> baseline 1.5, no prep logs -> prep 2 vs usual 2 -> 0%, not_required
+      { outletId: ids.outletA, itemId: ids.nasi, date: "2026-08-28", qtySold: 1 },
+      { outletId: ids.outletA, itemId: ids.nasi, date: "2026-09-04", qtySold: 2 },
+    ]);
+    await db.insert(prepLogs).values([
+      // Rendang: 0 sales, 2 prep logs in last 14 days [0, 1] -> low_confidence baseline 0.5 -> prep 1 vs usual 1 -> 0%, not_required
+      { outletId: ids.outletA, itemId: ids.rendang, date: "2026-09-08", qtyPrepped: 0 },
+      { outletId: ids.outletA, itemId: ids.rendang, date: "2026-09-09", qtyPrepped: 1 },
+    ]);
+
+    const result = await runRecommend(ids.outletA, "2026-09-10");
+
+    const nasiSummary = result.output!.items.find((i) => i.item_id === ids.nasi)!;
+    const rendangSummary = result.output!.items.find((i) => i.item_id === ids.rendang)!;
+    expect(nasiSummary).toMatchObject({
+      usual_prep_qty: 2,
+      change_pct: 0,
+      requires_approval: false,
+      reason: "Based on 2-week weekday average",
+    });
+    expect(rendangSummary).toMatchObject({
+      usual_prep_qty: 1,
+      change_pct: 0,
+      requires_approval: false,
+      reason: "Based on 14-day usual prep (low confidence)",
+    });
+
+    const nasiRec = result.recommendations.find((r) => r.id === nasiSummary.recommendation_id)!;
+    const rendangRec = result.recommendations.find(
+      (r) => r.id === rendangSummary.recommendation_id,
+    )!;
+    expect(nasiRec).toMatchObject({ prepQty: 2, confidence: 0.65, status: "not_required" });
+    expect(rendangRec).toMatchObject({ prepQty: 1, confidence: 0.4, status: "not_required" });
+  });
+
   it("reduces confidence by 0.15 and carries through degraded reason when Forecast degrades", async () => {
     // Business date 2027-04-30 (Fri) -> target_date 2027-05-01 (Labour Day 2027 -> triggers Forecast LLM).
     // Matching Saturdays: 2027-04-03, 2027-04-10, 2027-04-17, 2027-04-24.

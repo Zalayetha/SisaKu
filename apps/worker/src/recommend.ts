@@ -24,7 +24,7 @@ export const recommendItemSummary = z.object({
   recommendation_id: z.uuid(),
   forecast_id: z.uuid(),
   item_id: z.uuid(),
-  usual_prep_qty: z.number().nonnegative(),
+  usual_prep_qty: z.number().int().nonnegative(),
   change_pct: z.number().nullable(),
   requires_approval: z.boolean(),
   reason: z.string().min(1),
@@ -201,14 +201,15 @@ export const recommendStep: StepDefinition<RecommendOutput> = {
 
       const weekdayPreps = weekdayPrepByItem.get(item.item_id) ?? [];
       const fallbackPreps = fallbackPrepByItem.get(item.item_id) ?? [];
-      let usualPrepQty: number;
+      let rawUsualPrep: number;
       if (weekdayPreps.length >= MIN_HISTORY_DAYS) {
-        usualPrepQty = round1(mean(weekdayPreps));
+        rawUsualPrep = mean(weekdayPreps);
       } else if (fallbackPreps.length > 0) {
-        usualPrepQty = round1(mean(fallbackPreps));
+        rawUsualPrep = mean(fallbackPreps);
       } else {
-        usualPrepQty = forecastRow.baselineQty;
+        rawUsualPrep = forecastRow.baselineQty;
       }
+      const usualPrepQty = Math.max(0, Math.round(rawUsualPrep));
 
       const { changePct, requiresApproval } = computeChange(prepQty, usualPrepQty);
       if (requiresApproval) pendingApprovalCount += 1;
