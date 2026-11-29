@@ -30,4 +30,9 @@ export type KnowledgeChunk = {
   readonly outlet_id?: string;
 };
 
+export type OcrPage = {
+  readonly page: number;
+  readonly text: string;
+};
+
 export type KnowledgeStore = VectorStore<string, KnowledgeMetadata>;

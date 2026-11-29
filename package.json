@@ -26,6 +26,7 @@
     "worker": "pnpm --filter @sisaku/worker start",
     "board": "pnpm --filter @sisaku/api start",
     "pipeline:run": "pnpm --filter @sisaku/worker pipeline:run",
+    "rag:ocr": "pnpm --filter @sisaku/rag ocr",
     "rag:ingest": "pnpm --filter @sisaku/rag ingest"
   },
   "devDependencies": {

@@ -1,9 +1,22 @@
-import type { Corpus, KnowledgeChunk } from "./types";
+import { chunkTextDocuments } from "@anvia/core/documents";
+import type { Corpus, KnowledgeChunk, OcrPage } from "./types";
+
+export const DEFAULT_PAGE_CHUNK_MAX_SIZE = 1500;
+export const DEFAULT_PAGE_CHUNK_OVERLAP = 200;
 
 export type ChunkMarkdownOptions = {
   readonly markdown: string;
   readonly corpus: Corpus;
   readonly sourceRef: string;
+  readonly outletId?: string;
+};
+
+export type ChunkPagesOptions = {
+  readonly pages: readonly OcrPage[];
+  readonly corpus: Corpus;
+  readonly sourceRef: string;
+  readonly maxSize?: number;
+  readonly overlap?: number;
   readonly outletId?: string;
 };
 
@@ -65,4 +78,45 @@ export function chunkMarkdownBySection(options: ChunkMarkdownOptions): Knowledge
       ...(outletId !== undefined ? { outlet_id: outletId } : {}),
     };
   });
+}
+
+/**
+ * Recursively chunks OCR page text within each page (never crossing page boundaries),
+ * preserving `<sourceRef>#page-<n>` in `source_ref` and deterministic chunk IDs.
+ */
+export function chunkPages(options: ChunkPagesOptions): KnowledgeChunk[] {
+  const { pages, corpus, sourceRef, outletId } = options;
+  const maxSize = options.maxSize ?? DEFAULT_PAGE_CHUNK_MAX_SIZE;
+  const overlap = options.overlap ?? DEFAULT_PAGE_CHUNK_OVERLAP;
+
+  const chunks: KnowledgeChunk[] = [];
+  for (const page of pages) {
+    const trimmed = page.text.trim();
+    if (!trimmed) continue;
+
+    const pieces = chunkTextDocuments({
+      documents: [{ id: `page-${page.page}`, text: trimmed }],
+      chunking: {
+        strategy: "recursive",
+        maxSize,
+        overlap,
+        separators: ["\n\n", "\n", ". ", " "],
+      },
+    });
+
+    const pageRef = `${sourceRef}#page-${page.page}`;
+    pieces.forEach((piece, index) => {
+      const content = piece.text.trim();
+      if (!content) return;
+      const id = makeChunkId(corpus, sourceRef, `page-${page.page}-chunk-${index + 1}`, outletId);
+      chunks.push({
+        id,
+        corpus,
+        content,
+        source_ref: pageRef,
+        ...(outletId !== undefined ? { outlet_id: outletId } : {}),
+      });
+    });
+  }
+  return chunks;
 }
