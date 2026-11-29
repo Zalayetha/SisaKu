@@ -20,38 +20,69 @@ const tables = async (pool: pg.Pool) =>
     )
   ).rows.map((r) => r.table_name);
 
-it.skipIf(!url)("migrations apply, create 13 tables, and roll back", async () => {
-  const pool = new pg.Pool({ connectionString: url });
-  try {
-    run("up");
-    expect(await tables(pool)).toEqual([
-      "agent_runs",
-      "emission_factors",
-      "forecasts",
-      "menu_items",
-      "outlets",
-      "pickup_requests",
-      "pipeline_job_results",
-      "pipeline_jobs",
-      "prep_logs",
-      "recommendations",
-      "sales",
-      "users",
-      "waste_entries",
-    ]);
-    await expect(
-      pool
-        .query("insert into outlets(name) values ('x') returning id")
-        .then((r) =>
-          pool.query("insert into users(outlet_id,name,role) values ($1,'u','admin')", [
-            r.rows[0].id,
-          ]),
-        ),
-    ).rejects.toThrow();
-    run("reset");
-    expect(await tables(pool)).toEqual([]);
-    run("up");
-  } finally {
-    await pool.end();
-  }
-});
+const enumValues = async (pool: pg.Pool, typeName: string) =>
+  (
+    await pool.query(
+      "select e.enumlabel from pg_enum e join pg_type t on t.oid = e.enumtypid where t.typname = $1 order by e.enumsortorder",
+      [typeName],
+    )
+  ).rows.map((r) => r.enumlabel);
+
+it.skipIf(!url)(
+  "migrations apply, create 13 tables, and roll back",
+  async () => {
+    const pool = new pg.Pool({ connectionString: url });
+    try {
+      run("up");
+      expect(await tables(pool)).toEqual([
+        "agent_runs",
+        "emission_factors",
+        "forecasts",
+        "menu_items",
+        "outlets",
+        "pickup_requests",
+        "pipeline_job_results",
+        "pipeline_jobs",
+        "prep_logs",
+        "recommendations",
+        "sales",
+        "users",
+        "waste_entries",
+      ]);
+      expect(await enumValues(pool, "recommendation_status")).toEqual([
+        "pending",
+        "approved",
+        "rejected",
+        "not_required",
+      ]);
+      await expect(
+        pool
+          .query("insert into outlets(name) values ('x') returning id")
+          .then((r) =>
+            pool.query("insert into users(outlet_id,name,role) values ($1,'u','admin')", [
+              r.rows[0].id,
+            ]),
+          ),
+      ).rejects.toThrow();
+      run("down");
+      expect(await enumValues(pool, "recommendation_status")).toEqual([
+        "pending",
+        "approved",
+        "rejected",
+      ]);
+      run("up");
+      expect(await enumValues(pool, "recommendation_status")).toEqual([
+        "pending",
+        "approved",
+        "rejected",
+        "not_required",
+      ]);
+      run("reset");
+      expect(await tables(pool)).toEqual([]);
+      run("up");
+    } finally {
+      await pool.end();
+    }
+  },
+  15_000,
+);
