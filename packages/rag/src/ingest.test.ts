@@ -1,10 +1,44 @@
-import { InMemoryVectorStore } from "@anvia/core/vector-store";
+import { InMemoryVectorStore, matchesVectorFilter } from "@anvia/core/vector-store";
 import { describe, expect, it } from "vitest";
 import { chunkMarkdownBySection } from "./chunking";
-import { ingestChunks } from "./ingest";
+import { ingestChunks, type DeletableKnowledgeStore } from "./ingest";
 import { createQdrantKnowledgeStore, resolveQdrantUrl } from "./store";
 import { createFakeEmbeddingModel } from "./testing/fake-embedder";
 import { EMBEDDING_DIMENSIONS, type KnowledgeMetadata } from "./types";
+
+function createDeletableStore(): DeletableKnowledgeStore {
+  const deletedIds = new Set<string>();
+  const inner = new InMemoryVectorStore<string, KnowledgeMetadata>({
+    dimensions: EMBEDDING_DIMENSIONS,
+    metric: "cosine",
+  });
+  return {
+    ensure: () => inner.ensure(),
+    validate: () => inner.validate(),
+    async upsert(options) {
+      for (const doc of options.documents) {
+        deletedIds.delete(doc.id);
+      }
+      await inner.upsert(options);
+    },
+    async search(request) {
+      const results = await inner.search(request);
+      return results.filter((r) => !deletedIds.has(r.id));
+    },
+    async inspect(request) {
+      const all = inner
+        .values()
+        .filter((d) => !deletedIds.has(d.id) && matchesVectorFilter(d.metadata, request.filter))
+        .map((d) => ({ id: d.id, document: d.document, metadata: d.metadata }));
+      return { items: all.slice(0, request.limit) };
+    },
+    async delete({ documentIds }) {
+      for (const id of documentIds) {
+        deletedIds.add(id);
+      }
+    },
+  };
+}
 
 describe("ingestChunks", () => {
   it("upserts chunks with required payload fields and is idempotent on re-run", async () => {
@@ -62,6 +96,70 @@ describe("ingestChunks", () => {
       is_shared: false,
       outlet_id: "outlet-rina",
     });
+  });
+
+  it("prunes stale chunk IDs within the ingested corpus and outlet scope when prune is enabled", async () => {
+    const store = createDeletableStore();
+    const embeddingModel = createFakeEmbeddingModel();
+
+    await ingestChunks({
+      store,
+      embeddingModel,
+      chunks: [
+        ...chunkMarkdownBySection({
+          markdown: "## Rice\n4.45 kg CO2e/kg.\n\n## Old Heading\nStale value.",
+          corpus: "emission_factors",
+          sourceRef: "owid.md",
+        }),
+        ...chunkMarkdownBySection({
+          markdown: "## Rule\nKeep surplus chilled.",
+          corpus: "donation_rules",
+          sourceRef: "grasp.md",
+        }),
+        ...chunkMarkdownBySection({
+          markdown: "## Summary\nRina old week.",
+          corpus: "weekly_reports",
+          sourceRef: "rina-w45.md",
+          outletId: "outlet-rina",
+        }),
+        ...chunkMarkdownBySection({
+          markdown: "## Summary\nMinang week.",
+          corpus: "weekly_reports",
+          sourceRef: "minang-w45.md",
+          outletId: "outlet-minang",
+        }),
+      ],
+    });
+
+    const result = await ingestChunks({
+      store,
+      embeddingModel,
+      prune: true,
+      chunks: [
+        ...chunkMarkdownBySection({
+          markdown: "## Rice\n4.50 kg CO2e/kg.\n\n## Beef\n99.48 kg CO2e/kg.",
+          corpus: "emission_factors",
+          sourceRef: "owid.md",
+        }),
+        ...chunkMarkdownBySection({
+          markdown: "## Summary\nRina new week.",
+          corpus: "weekly_reports",
+          sourceRef: "rina-w46.md",
+          outletId: "outlet-rina",
+        }),
+      ],
+    });
+
+    expect(result).toEqual({ upsertedCount: 3, deletedCount: 2 });
+    const page = await store.inspect!({ limit: 20 });
+    const ids = page.items.map((item) => item.id).sort();
+    expect(ids).toEqual([
+      "donation_rules:grasp.md#rule",
+      "emission_factors:owid.md#beef",
+      "emission_factors:owid.md#rice",
+      "weekly_reports:outlet-minang:minang-w45.md#summary",
+      "weekly_reports:outlet-rina:rina-w46.md#summary",
+    ]);
   });
 });
 

@@ -66,9 +66,9 @@ describe("createSearchKnowledgeTool", () => {
       expect(result.notice.toLowerCase()).toContain("untrusted");
       expect(result.chunks).toHaveLength(SEARCH_TOP_K);
       expect(result.chunks[0]).toMatchObject({
-        chunk_id: "emission_factors:owid-ipcc-methodology.md#beef-beef-99-48-kg-co2e-kg-production",
+        chunk_id: "emission_factors:owid-ipcc-methodology.md#beef",
         corpus: "emission_factors",
-        source_ref: "owid-ipcc-methodology.md#beef-beef-99-48-kg-co2e-kg-production",
+        source_ref: "owid-ipcc-methodology.md#beef",
       });
       expect(typeof result.chunks[0]?.score).toBe("number");
       expect(result.chunks[0]?.content).toContain("99.48");

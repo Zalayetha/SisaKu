@@ -12,12 +12,15 @@ async function main() {
     // Fail fast if Qdrant is unreachable before spending embedding API calls.
     await handle.ensure();
     const chunks = await loadAllCorpusChunks();
-    const { upsertedCount } = await ingestChunks({
+    const { upsertedCount, deletedCount } = await ingestChunks({
       store: handle.store,
       embeddingModel,
       chunks,
+      prune: true,
     });
-    console.log(`Ingested ${upsertedCount} knowledge chunks into Qdrant (${qdrantUrl}).`);
+    console.log(
+      `Ingested ${upsertedCount} knowledge chunks (pruned ${deletedCount} stale) into Qdrant (${qdrantUrl}).`,
+    );
   } finally {
     await handle.close();
   }

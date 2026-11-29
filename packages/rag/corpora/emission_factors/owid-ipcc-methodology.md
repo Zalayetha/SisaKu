@@ -14,7 +14,7 @@ For every kilogram of logged food waste, SisaKu computes a CO₂e estimate as:
 - **Uncovered categories**: If a menu item's `food_category` has no row in `emission_factors`, SisaKu reports its weight as uncovered in kilograms rather than guessing a CO₂e estimate.
 - **Worked example**: `0.36 kg` Rendang Sapi (`beef`, `100.614 kg CO₂e/kg`) plus `1.0 kg` Nasi Putih (`rice`, `5.584 kg CO₂e/kg`) yields an estimated `41.81 kg CO₂e`.
 
-## IPCC Landfill Methane Factor (1.134 kg CO₂e/kg)
+## IPCC Landfill Methane Factor
 
 Every food category uses the same landfill disposal factor of **`1.134 kg CO₂e per kg`** of food waste, counted once as the total lifetime methane the waste will eventually emit:
 
@@ -28,7 +28,7 @@ Every food category uses the same landfill disposal factor of **`1.134 kg CO₂e
 - **16/12**: Molecular weight ratio of methane (CH₄) to carbon (C).
 - **GWP₁₀₀ = 27.0** (100-year global warming potential for non-fossil methane): IPCC AR6 WG1, Table 7.15.
 
-## Rice (`rice`) — 4.45 kg CO₂e/kg Production
+## Rice
 
 - **Food category**: `rice` (e.g., Nasi Putih).
 - **Our World in Data / Poore & Nemecek 2018 product**: `Rice` (per kg raw product, data year 2010).
@@ -37,7 +37,7 @@ Every food category uses the same landfill disposal factor of **`1.134 kg CO₂e
 - **Combined CO₂e estimate factor**: `5.584 kg CO₂e/kg`.
 - **Note**: Because cooked rice absorbs water and SisaKu applies no cooked-weight correction, CO₂e estimates for cooked rice waste are conservative (biased upward).
 
-## Beef (`beef`) — 99.48 kg CO₂e/kg Production
+## Beef
 
 - **Food category**: `beef` (e.g., Rendang Sapi).
 - **Our World in Data / Poore & Nemecek 2018 product**: `Beef (beef herd)` (per kg raw product, data year 2010).
@@ -46,7 +46,7 @@ Every food category uses the same landfill disposal factor of **`1.134 kg CO₂e
 - **Combined CO₂e estimate factor**: `100.614 kg CO₂e/kg`.
 - **Note**: Beef has by far the highest upstream emission intensity of the eight seeded categories; even small portion reductions in beef waste yield large CO₂e estimate savings.
 
-## Chicken (`chicken`) — 9.87 kg CO₂e/kg Production
+## Chicken
 
 - **Food category**: `chicken` (e.g., Ayam Goreng).
 - **Our World in Data / Poore & Nemecek 2018 product**: `Poultry Meat` (per kg raw product, data year 2010).
@@ -54,7 +54,7 @@ Every food category uses the same landfill disposal factor of **`1.134 kg CO₂e
 - **Landfill factor**: `1.134 kg CO₂e/kg`.
 - **Combined CO₂e estimate factor**: `11.004 kg CO₂e/kg`.
 
-## Fish (`fish`) — 13.63 kg CO₂e/kg Production
+## Fish
 
 - **Food category**: `fish` (e.g., Ikan Bakar).
 - **Our World in Data / Poore & Nemecek 2018 product**: `Fish (farmed)` (per kg raw product, data year 2010).
@@ -62,7 +62,7 @@ Every food category uses the same landfill disposal factor of **`1.134 kg CO₂e
 - **Landfill factor**: `1.134 kg CO₂e/kg`.
 - **Combined CO₂e estimate factor**: `14.764 kg CO₂e/kg`.
 
-## Eggs (`eggs`) — 4.67 kg CO₂e/kg Production
+## Eggs
 
 - **Food category**: `eggs` (e.g., Telur Balado).
 - **Our World in Data / Poore & Nemecek 2018 product**: `Eggs` (per kg raw product, data year 2010).
@@ -70,7 +70,7 @@ Every food category uses the same landfill disposal factor of **`1.134 kg CO₂e
 - **Landfill factor**: `1.134 kg CO₂e/kg`.
 - **Combined CO₂e estimate factor**: `5.804 kg CO₂e/kg`.
 
-## Soy (`soy`) — 3.16 kg CO₂e/kg Production
+## Soy
 
 - **Food category**: `soy` (e.g., Tempe Orek).
 - **Our World in Data / Poore & Nemecek 2018 product**: `Tofu` (per kg raw product, data year 2010).
@@ -78,7 +78,7 @@ Every food category uses the same landfill disposal factor of **`1.134 kg CO₂e
 - **Landfill factor**: `1.134 kg CO₂e/kg`.
 - **Combined CO₂e estimate factor**: `4.294 kg CO₂e/kg`.
 
-## Vegetables (`vegetables`) — 0.53 kg CO₂e/kg Production
+## Vegetables
 
 - **Food category**: `vegetables` (e.g., Sayur Lodeh, Gado-gado).
 - **Our World in Data / Poore & Nemecek 2018 product**: `Other Vegetables` (per kg raw product, data year 2010).
@@ -87,7 +87,7 @@ Every food category uses the same landfill disposal factor of **`1.134 kg CO₂e
 - **Combined CO₂e estimate factor**: `1.664 kg CO₂e/kg`.
 - **Note**: For vegetables, landfill methane (`1.134 kg CO₂e/kg`) accounts for more than two-thirds of the total CO₂e estimate, making landfill diversion especially impactful.
 
-## Fruit (`fruit`) — 1.05 kg CO₂e/kg Production
+## Fruit
 
 - **Food category**: `fruit` (e.g., Es Campur, Kolak Pisang).
 - **Our World in Data / Poore & Nemecek 2018 product**: `Other Fruit` (per kg raw product, data year 2010).

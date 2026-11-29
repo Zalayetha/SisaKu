@@ -74,7 +74,7 @@ export function createSearchKnowledgeTool(options: SearchKnowledgeToolOptions) {
   return createTool({
     name: SEARCH_KNOWLEDGE_TOOL_NAME,
     description:
-      "Search SisaKu's reference knowledge base (donation rules, emission factor methodology, kitchen recipes, and this outlet's past weekly reports). Returns up to 5 relevant chunks with chunk_id and source_ref for citation.",
+      "Call this tool when you need reference knowledge that is not in live operational tables: food donation and surplus handling rules (corpus: donation_rules), how CO₂e estimates and emission factors are calculated or sourced (corpus: emission_factors), kitchen recipes, storage, or prep procedures (corpus: recipes), or this outlet's past weekly waste summaries (corpus: weekly_reports). Do NOT call this tool for live sales, waste totals, prep logs, menu items, or SQL CO₂e numbers—use the database/MCP tools for those. Returns up to 5 chunks with chunk_id and source_ref to cite.",
     inputSchema: searchKnowledgeInput,
     async handler(args): Promise<SearchKnowledgeResult> {
       try {
