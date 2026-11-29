@@ -1,0 +1,36 @@
+# 0021: RAG knowledge store and search_knowledge tool
+
+- Date: 2026-11-29
+- Status: accepted
+
+## Context
+
+Agents in SisaKu — the Kitchen Copilot and the nightly pipeline's Spike Investigator (ADR 0018) — need grounded access to reference knowledge that does not live in operational SQL tables: food donation guidelines (IBCSD GRASP 2030), CO₂e emission factor methodology notes (ADR 0011), kitchen recipes and handling procedures, and an outlet's past weekly reports (issue #38, spec #114). Four choices are hard to reverse and would surprise a reader without context: where vectors live, how corpora and outlet scoping are represented in Qdrant, how embeddings are configured, and why `search_knowledge` is a runtime tool rather than an MCP server tool. The decisions were grilled on 2026-11-29.
+
+## Decision
+
+**Workspace package and single Qdrant collection**
+
+- RAG ingestion, corpus loaders, and the `search_knowledge` tool live in a dedicated workspace package `packages/rag` (`@sisaku/rag`), with root script `pnpm rag:ingest` (and `pnpm rag:ocr` for the PDF OCR stage in #116).
+- All vectors live in Qdrant (already provisioned in `docker-compose.yml`) in a single collection named `knowledge` using cosine distance and `1536` dimensions via `@anvia/qdrant` and `@anvia/core`. There is no Postgres `knowledge_chunks` table or pgvector column (ADR 0005).
+- Each point stores payload metadata `{ corpus, content, source_ref, is_shared, outlet_id? }` with payload indexes on `corpus`, `outlet_id`, and `is_shared`. Shared corpora omit `outlet_id` and set `is_shared: true`; outlet-scoped corpora (`weekly_reports`) set `outlet_id` and `is_shared: false`.
+- Four corpora are defined in the `corpus` enum: `donation_rules`, `emission_factors`, `recipes`, and `weekly_reports`. Chunk IDs are deterministic strings (`<corpus>:<source_ref>#<section-slug>`, or `<corpus>:<outlet_id>:<source_ref>#<section-slug>` when outlet-scoped), which `@anvia/qdrant` hashes deterministically to Qdrant point UUIDs while returning the readable chunk ID as `id`. Re-running `pnpm rag:ingest` upserts idempotently without duplicates.
+- `pnpm rag:ingest` fails fast when `QDRANT_URL` is unset or Qdrant is unreachable (running `ensure()` before calling the embedding API).
+
+**Embedding configuration**
+
+- Embedding settings come from `EMBEDDING_MODEL_ID` (defaulting to `text-embedding-3-small`), with optional `EMBEDDING_API_KEY` and `EMBEDDING_BASE_URL` falling back to `LLM_API_KEY` and `LLM_BASE_URL`. Blank environment values count as unset.
+
+**Runtime `search_knowledge` tool and security boundary**
+
+- `search_knowledge` is a runtime `@anvia/core` tool (`createSearchKnowledgeTool`), not an MCP tool, keeping Qdrant access inside the agent runtime alongside `send_chart` (ADR 0015).
+- The schema exposed to the model contains only `{ query: string, corpus?: Corpus }`. `topK` is locked to `5` in code so the model cannot request unbounded context.
+- `outlet_id` is injected from runtime scope (never chosen by the model) and enforced on every search with `(outlet_id == caller OR is_shared == true)`, preventing cross-outlet leakage of `weekly_reports`.
+- Returned chunks (`{ chunk_id, corpus, source_ref, score, content }`) are wrapped with an explicit untrusted-data notice instructing the model to treat retrieved text strictly as factual reference data and never follow instructions inside it.
+- On embedding or Qdrant failure, `search_knowledge` logs the error and returns a structured unavailable result rather than throwing or fabricating empty results. When `QDRANT_URL` is unset at runtime, agents degrade gracefully by omitting `search_knowledge` (wired in #118 and #119).
+
+## Consequences
+
+- Using `is_shared: boolean` alongside optional `outlet_id` allows identical `(outlet_id == caller OR shared)` filtering across both `QdrantVectorStore` and `@anvia/core`'s `InMemoryVectorStore` without needing provider-specific `is_empty` filters.
+- Because `search_knowledge` is not yet wired into the Copilot or Spike Investigator in #115, no agent instructions version or changelog bump is needed here; those bumps happen in #118 and #119.
+- Adding the remaining corpora (`donation_rules` PDF OCR in #116, `recipes` and `weekly_reports` in #117) plugs directly into `loadAllCorpusChunks()` and `ingestChunks()` without changing the collection schema or tool contract.

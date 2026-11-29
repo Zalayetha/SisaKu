@@ -287,6 +287,25 @@ importers:
         specifier: ^4.19.0
         version: 4.23.15
 
+  packages/rag:
+    dependencies:
+      '@anvia/core':
+        specifier: 1.21.0
+        version: 1.21.0(zod@4.6.7)
+      '@anvia/openai':
+        specifier: 1.3.8
+        version: 1.3.8(@anvia/core@1.21.0(zod@4.6.7))(undici@8.13.1)(zod@4.6.7)
+      '@anvia/qdrant':
+        specifier: 1.2.1
+        version: 1.2.1(@anvia/core@1.21.0(zod@4.6.7))(typescript@7.0.2)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      tsx:
+        specifier: ^4.19.0
+        version: 4.23.15
+
   packages/shared: {}
 
 packages:
@@ -325,6 +344,11 @@ packages:
     resolution: {integrity: sha512-OCe1JpznorsrHuub8Y4sEw+90kDilY3ihxhcQakR2zKkpwkpYFUjn9sE9sHJjbN6N4dsl7QHRsUZ84QPcLnkUg==}
     peerDependencies:
       '@anvia/core': ^1.18.0
+
+  '@anvia/qdrant@1.2.1':
+    resolution: {integrity: sha512-Eroj71+aTOZHK2TNeVPQuJFUkCe2fY6i875dYgNupKMQ/jrdRtGtMcVWkoHmwx+TQIh7bR6rFZEmPAJTfDnNcg==}
+    peerDependencies:
+      '@anvia/core': ^1.17.2
 
   '@anvia/telegram@0.3.3':
     resolution: {integrity: sha512-Kqlq2ocdQRMWWII7TUXg2OAkP22FP6l0aF07ExMISFzsFrYUhbDKCoi/zWpKRZH4IJBCvtHa4VJpXVqJnVpPkg==}
@@ -1238,6 +1262,16 @@ packages:
     resolution: {integrity: sha512-y+NCIRm2LvY4slUVWvGh1nujJ8RF/hEisIsq2mtUPgdQC4L701bq5hZGMhrpeXjACvwvO9tj5dJqhvM6TP9lbw==}
     engines: {node: '>=20'}
     hasBin: true
+
+  '@qdrant/js-client-rest@1.20.0':
+    resolution: {integrity: sha512-NhvW4z3rbxYc1e+ksHci5hE8vNBpbi5YoB7z3dzaVcskM2el7O/exNg5fclAN+G5MXn/TRx2Rcie8YTXo2YQdg==}
+    engines: {node: '>=22.0.0'}
+    peerDependencies:
+      typescript: '>=4.7'
+
+  '@qdrant/openapi-typescript-fetch@1.2.6':
+    resolution: {integrity: sha512-oQG/FejNpItrxRHoyctYvT3rwGZOnK4jr3JdppO/c78ktDvkWiPXPHNsrDf33K9sZdRb6PR7gi4noIapu5q4HA==}
+    engines: {node: '>=18.0.0', pnpm: '>=8'}
 
   '@resvg/resvg-js-android-arm-eabi@2.6.2':
     resolution: {integrity: sha512-FrJibrAk6v29eabIPgcTUMPXiEz8ssrAk7TXxsiZzww9UTQ1Z5KAbFJs+Z0Ez+VZTYgnE5IQJqBcoSiMebtPHA==}
@@ -2905,6 +2939,10 @@ packages:
   undici-types@7.24.6:
     resolution: {integrity: sha512-WRNW+sJgj5OBN4/0JpHFqtqzhpbnV0GuB+OozA9gCL7a993SmU+1JBZCzLNxYsbMfIeDL+lTsphD5jN5N+n0zg==}
 
+  undici@7.29.1:
+    resolution: {integrity: sha512-RYONW2MeafgYlkVOKYKkA/Ag7BmXqgIWCa8t1m0JcxrQg9pI9lEqRhAOruOBCbAohOa/gkCF+iPi9hrgvTzu6Q==}
+    engines: {node: '>=20.18.1'}
+
   undici@8.13.1:
     resolution: {integrity: sha512-Kt7EaPjh0s93lJH/PmW3d5rhkcpUa6fS3jqZ7+YGxNd9L7Xy/i827xe4C2uhhq+pJebM4tQOl5AgHmW11G5Skg==}
     engines: {node: '>=22.19.0'}
@@ -3198,6 +3236,13 @@ snapshots:
       '@anvia/core': 1.21.0(zod@4.6.7)
       '@opentelemetry/api': 1.10.0
       '@opentelemetry/api-logs': 0.223.0
+
+  '@anvia/qdrant@1.2.1(@anvia/core@1.21.0(zod@4.6.7))(typescript@7.0.2)':
+    dependencies:
+      '@anvia/core': 1.21.0(zod@4.6.7)
+      '@qdrant/js-client-rest': 1.20.0(typescript@7.0.2)
+    transitivePeerDependencies:
+      - typescript
 
   '@anvia/telegram@0.3.3':
     dependencies:
@@ -3798,6 +3843,14 @@ snapshots:
   '@playwright/test@1.65.1':
     dependencies:
       playwright: 1.65.1
+
+  '@qdrant/js-client-rest@1.20.0(typescript@7.0.2)':
+    dependencies:
+      '@qdrant/openapi-typescript-fetch': 1.2.6
+      typescript: 7.0.2
+      undici: 7.29.1
+
+  '@qdrant/openapi-typescript-fetch@1.2.6': {}
 
   '@resvg/resvg-js-android-arm-eabi@2.6.2':
     optional: true
@@ -5259,6 +5312,8 @@ snapshots:
   undici-types@6.21.0: {}
 
   undici-types@7.24.6: {}
+
+  undici@7.29.1: {}
 
   undici@8.13.1: {}
 
