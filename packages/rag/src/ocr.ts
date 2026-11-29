@@ -1,32 +1,13 @@
 import { createReadStream } from "node:fs";
 import LlamaCloud from "@llamaindex/llama-cloud";
+import type { OcrPage } from "./types";
 
-export type OcrPage = {
-  readonly page: number;
-  readonly text: string;
-};
-
-type LlamaCloudMarkdownPage = {
-  readonly page_number: number;
-  readonly markdown?: string;
-  readonly success: boolean;
-};
+type ParseParams = Parameters<LlamaCloud["parsing"]["parse"]>[0];
+type ParseResult = Awaited<ReturnType<LlamaCloud["parsing"]["parse"]>>;
 
 export type LlamaCloudParserLike = {
   readonly parsing: {
-    parse(params: {
-      upload_file: unknown;
-      tier: "cost_effective";
-      version: "latest";
-      expand: ["markdown"];
-      output_options: {
-        markdown: {
-          tables: {
-            output_tables_as_markdown: true;
-          };
-        };
-      };
-    }): Promise<{ markdown?: { pages?: readonly LlamaCloudMarkdownPage[] } | null }>;
+    parse(params: ParseParams): Promise<Pick<ParseResult, "markdown">>;
   };
 };
 
@@ -40,19 +21,20 @@ export function resolveLlamaCloudApiKey(env: NodeJS.ProcessEnv = process.env): s
 
 /**
  * Runs LlamaCloud OCR (`cost_effective` tier, markdown tables enabled) on a single PDF
- * and returns successful pages as `{ page, text }[]`.
+ * and returns pages as `{ page, text }[]`. Throws if any page fails to parse so a
+ * partial OCR artifact cannot silently overwrite good pages.
  */
 export async function ocrPdfToPages(options: {
   readonly pdfPath: string;
   readonly apiKey?: string;
   readonly parser?: LlamaCloudParserLike;
-  readonly openFile?: (pdfPath: string) => unknown;
+  readonly openFile?: (pdfPath: string) => NonNullable<ParseParams["upload_file"]>;
 }): Promise<OcrPage[]> {
   const parser: LlamaCloudParserLike =
     options.parser ??
-    (new LlamaCloud({
+    new LlamaCloud({
       apiKey: options.apiKey ?? resolveLlamaCloudApiKey(process.env),
-    }) as unknown as LlamaCloudParserLike);
+    });
 
   const openFile = options.openFile ?? ((p: string) => createReadStream(p));
   const result = await parser.parsing.parse({
@@ -69,9 +51,16 @@ export async function ocrPdfToPages(options: {
     },
   });
 
-  const pages = (result.markdown?.pages ?? []).filter((page) => page.success);
-  return pages.map((page) => ({
+  const rawPages = result.markdown?.pages ?? [];
+  const failedPages = rawPages.filter((page) => !page.success).map((page) => page.page_number);
+  if (failedPages.length > 0) {
+    throw new Error(
+      `LlamaCloud OCR failed on page(s) ${failedPages.join(", ")} for ${options.pdfPath}`,
+    );
+  }
+
+  return rawPages.map((page) => ({
     page: page.page_number,
-    text: page.markdown ?? "",
+    text: page.success ? page.markdown : "",
   }));
 }

@@ -2,8 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chunkMarkdownBySection, chunkPages } from "./chunking";
-import type { OcrPage } from "./ocr";
-import type { KnowledgeChunk } from "./types";
+import type { KnowledgeChunk, OcrPage } from "./types";
 
 const DEFAULT_CORPORA_DIR = fileURLToPath(new URL("../corpora", import.meta.url));
 

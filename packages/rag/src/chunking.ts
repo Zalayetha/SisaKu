@@ -1,6 +1,5 @@
 import { chunkTextDocuments } from "@anvia/core/documents";
-import type { OcrPage } from "./ocr";
-import type { Corpus, KnowledgeChunk } from "./types";
+import type { Corpus, KnowledgeChunk, OcrPage } from "./types";
 
 export const DEFAULT_PAGE_CHUNK_MAX_SIZE = 1500;
 export const DEFAULT_PAGE_CHUNK_OVERLAP = 200;

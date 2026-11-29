@@ -15,14 +15,13 @@ describe("resolveLlamaCloudApiKey", () => {
 });
 
 describe("ocrPdfToPages", () => {
-  it("calls LlamaCloud with cost_effective tier and markdown tables, filtering successful pages", async () => {
+  it("calls LlamaCloud with cost_effective tier and markdown tables and maps pages", async () => {
     const parse = vi.fn().mockResolvedValue({
       markdown: {
         pages: [
           { page_number: 1, markdown: "# Panduan Redistribusi Pangan", success: true },
-          { page_number: 2, markdown: "", success: false },
           {
-            page_number: 3,
+            page_number: 2,
             markdown: "## Syarat Keamanan Pangan\n\nMakanan harus layak konsumsi.",
             success: true,
           },
@@ -30,15 +29,16 @@ describe("ocrPdfToPages", () => {
       },
     });
     const parser: LlamaCloudParserLike = { parsing: { parse } };
+    const mockFile = new File(["%PDF-1.4"], "grasp-2030.pdf", { type: "application/pdf" });
 
     const pages = await ocrPdfToPages({
       pdfPath: "packages/rag/corpora/donation_rules/grasp-2030.pdf",
       parser,
-      openFile: () => "mock-stream",
+      openFile: () => mockFile,
     });
 
     expect(parse).toHaveBeenCalledWith({
-      upload_file: "mock-stream",
+      upload_file: mockFile,
       tier: "cost_effective",
       version: "latest",
       expand: ["markdown"],
@@ -52,7 +52,28 @@ describe("ocrPdfToPages", () => {
     });
     expect(pages).toEqual([
       { page: 1, text: "# Panduan Redistribusi Pangan" },
-      { page: 3, text: "## Syarat Keamanan Pangan\n\nMakanan harus layak konsumsi." },
+      { page: 2, text: "## Syarat Keamanan Pangan\n\nMakanan harus layak konsumsi." },
     ]);
+  });
+
+  it("throws listing failed page numbers instead of silently dropping partial OCR pages", async () => {
+    const parse = vi.fn().mockResolvedValue({
+      markdown: {
+        pages: [
+          { page_number: 1, markdown: "# Page 1", success: true },
+          { page_number: 2, error: "timeout", success: false },
+          { page_number: 5, error: "ocr error", success: false },
+        ],
+      },
+    });
+    const parser: LlamaCloudParserLike = { parsing: { parse } };
+
+    await expect(
+      ocrPdfToPages({
+        pdfPath: "packages/rag/corpora/donation_rules/grasp-2030.pdf",
+        parser,
+        openFile: () => new File(["%PDF-1.4"], "grasp-2030.pdf", { type: "application/pdf" }),
+      }),
+    ).rejects.toThrow(/page\(s\) 2, 5/);
   });
 });
