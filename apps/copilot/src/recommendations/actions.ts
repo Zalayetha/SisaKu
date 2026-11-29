@@ -19,7 +19,7 @@ export type RecommendationActionDeps = {
   log: Log;
 };
 
-export type RecommendationActionOutcome = { edit: Card } | { reply: string };
+export type RecommendationActionOutcome = { edit: Card } | { reply: string; edit?: Card };
 
 function settledStatusText(
   status: "pending" | "approved" | "rejected" | "not_required" | undefined,
@@ -82,11 +82,36 @@ export async function handleRecommendationAction(
 
   if (updated.length === 0) {
     const [current] = await deps.db
-      .select({ status: recommendations.status })
+      .select({
+        status: recommendations.status,
+        deciderName: users.name,
+      })
       .from(recommendations)
+      .leftJoin(users, eq(users.id, recommendations.approvedBy))
       .where(eq(recommendations.id, input.recommendationId))
       .limit(1);
-    return { reply: settledStatusText(current?.status) };
+    const reply = settledStatusText(current?.status);
+    if (current?.status === "approved" || current?.status === "rejected") {
+      return {
+        reply,
+        edit: renderDecidedCard({
+          itemName: row.itemName,
+          targetDate: row.targetDate,
+          prepQty: row.prepQty,
+          decision: current.status,
+          deciderName: current.deciderName ?? "manajer",
+        }),
+      };
+    }
+    if (current?.status === "not_required") {
+      return {
+        reply,
+        edit: {
+          text: `${APPROVAL_NOT_REQUIRED_TEXT}\n${row.itemName} (${row.targetDate}): ${row.prepQty} porsi`,
+        },
+      };
+    }
+    return { reply };
   }
 
   const [decider] = await deps.db

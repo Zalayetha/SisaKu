@@ -157,7 +157,15 @@ export function createTurnHandler(deps: TurnDeps) {
           { ...recParsed, user },
           { db: deps.db, scorer: deps.scorer, log },
         );
-        if ("reply" in outcome) return { type: "reply", text: outcome.reply };
+        if ("reply" in outcome) {
+          return outcome.edit
+            ? {
+                type: "reply",
+                text: outcome.reply,
+                edits: [{ messageId: event.messageId, ...outcome.edit }],
+              }
+            : { type: "reply", text: outcome.reply };
+        }
         return { type: "edit", edits: [{ messageId: event.messageId, ...outcome.edit }] };
       }
       const outcome = await handleWasteAction(

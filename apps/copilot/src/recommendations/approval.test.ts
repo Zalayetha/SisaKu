@@ -101,7 +101,7 @@ describe("Approval card renderer", () => {
     expect(card.text).toContain("2026-06-06");
     expect(card.text).toContain("65 porsi");
     expect(card.text).toContain("40 porsi");
-    expect(card.text).toContain("+62.5%");
+    expect(card.text).toContain("+62,5%");
     expect(card.text).toContain("90%");
     expect(card.text).toContain("Holiday demand surge expected");
 
@@ -332,26 +332,48 @@ describe.skipIf(!testDbUrl)("Recommendation approval handler (createTurnHandler 
     const notReq = await seedRecommendation("not_required", null);
     const { handleTurn, scorer } = makeHandler();
 
-    expect(
-      await handleTurn(
-        actionEvent(recommendationActionId(approved.recId, "r"), TELEGRAM_MANAGER_A),
-        {},
-      ),
-    ).toEqual({ type: "reply", text: ALREADY_APPROVED_TEXT });
+    const approvedRes = await handleTurn(
+      actionEvent(recommendationActionId(approved.recId, "r"), TELEGRAM_MANAGER_A, "m-approved"),
+      {},
+    );
+    expect(approvedRes).toMatchObject({
+      type: "reply",
+      text: ALREADY_APPROVED_TEXT,
+      edits: [
+        { messageId: "m-approved", text: expect.stringContaining("Disetujui oleh Rina Manajer") },
+      ],
+    });
+    if (approvedRes.type === "reply") {
+      expect(approvedRes.edits?.[0]?.actions).toBeUndefined();
+    }
 
-    expect(
-      await handleTurn(
-        actionEvent(recommendationActionId(rejected.recId, "a"), TELEGRAM_MANAGER_A),
-        {},
-      ),
-    ).toEqual({ type: "reply", text: ALREADY_REJECTED_TEXT });
+    const rejectedRes = await handleTurn(
+      actionEvent(recommendationActionId(rejected.recId, "a"), TELEGRAM_MANAGER_A, "m-rejected"),
+      {},
+    );
+    expect(rejectedRes).toMatchObject({
+      type: "reply",
+      text: ALREADY_REJECTED_TEXT,
+      edits: [
+        { messageId: "m-rejected", text: expect.stringContaining("Ditolak oleh Budi Pemilik") },
+      ],
+    });
+    if (rejectedRes.type === "reply") {
+      expect(rejectedRes.edits?.[0]?.actions).toBeUndefined();
+    }
 
-    expect(
-      await handleTurn(
-        actionEvent(recommendationActionId(notReq.recId, "a"), TELEGRAM_MANAGER_A),
-        {},
-      ),
-    ).toEqual({ type: "reply", text: APPROVAL_NOT_REQUIRED_TEXT });
+    const notReqRes = await handleTurn(
+      actionEvent(recommendationActionId(notReq.recId, "a"), TELEGRAM_MANAGER_A, "m-notreq"),
+      {},
+    );
+    expect(notReqRes).toMatchObject({
+      type: "reply",
+      text: APPROVAL_NOT_REQUIRED_TEXT,
+      edits: [{ messageId: "m-notreq", text: expect.stringContaining(APPROVAL_NOT_REQUIRED_TEXT) }],
+    });
+    if (notReqRes.type === "reply") {
+      expect(notReqRes.edits?.[0]?.actions).toBeUndefined();
+    }
 
     expect(
       await handleTurn(

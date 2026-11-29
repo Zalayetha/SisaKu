@@ -45,7 +45,9 @@ export function parseRecommendationActionId(
 /** Renders one Bahasa Indonesia approval card with Setuju / Tolak inline actions (ADR 0020). */
 export function renderApprovalCard(input: ApprovalCardInput): Card {
   const changeText =
-    input.changePct === null ? "baru" : `${input.changePct > 0 ? "+" : ""}${input.changePct}%`;
+    input.changePct === null
+      ? "baru"
+      : `${input.changePct > 0 ? "+" : ""}${input.changePct.toLocaleString("id-ID", { maximumFractionDigits: 1 })}%`;
   const lines = [
     `⚠️ Persetujuan Prep (${input.targetDate})`,
     input.itemName,
