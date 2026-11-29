@@ -19,6 +19,8 @@ import { createChartTool, type ChartContext } from "./charts/chart-tool";
 import type { ChartRenderer } from "./charts/render";
 import type { ChatHistory } from "./history";
 import type { CopilotUser, Db, UserLookup } from "./users";
+import { handleRecommendationAction } from "./recommendations/actions";
+import { parseRecommendationActionId } from "./recommendations/card";
 import {
   handleWasteAction,
   isTypedSave,
@@ -144,14 +146,31 @@ export function createTurnHandler(deps: TurnDeps) {
   }
 
   async function handleAction(event: ChannelActionEvent): Promise<TurnResult> {
-    const parsed = parseActionId(event.actionId);
-    if (!parsed) return { type: "skip" };
+    const recParsed = parseRecommendationActionId(event.actionId);
+    const parsed = recParsed ? undefined : parseActionId(event.actionId);
+    if (!recParsed && !parsed) return { type: "skip" };
     try {
       const user = await deps.lookupUser(event.sender.id);
       if (!user) return { type: "reply", text: unregisteredReply(event.sender.id) };
+      if (recParsed) {
+        const outcome = await handleRecommendationAction(
+          { ...recParsed, user },
+          { db: deps.db, scorer: deps.scorer, log },
+        );
+        if ("reply" in outcome) {
+          return outcome.edit
+            ? {
+                type: "reply",
+                text: outcome.reply,
+                edits: [{ messageId: event.messageId, ...outcome.edit }],
+              }
+            : { type: "reply", text: outcome.reply };
+        }
+        return { type: "edit", edits: [{ messageId: event.messageId, ...outcome.edit }] };
+      }
       const outcome = await handleWasteAction(
         {
-          ...parsed,
+          ...parsed!,
           userId: user.id,
           messageId: event.messageId,
           today: localDate(now(), user.timezone),
@@ -173,13 +192,13 @@ export function createTurnHandler(deps: TurnDeps) {
         edits,
         onDelivered: (messageId) => {
           // A card that could not be edited was resent: later edits must go to the new one.
-          const guess = messageId ? guesses.get(parsed.guessId) : undefined;
+          const guess = messageId ? guesses.get(parsed!.guessId) : undefined;
           if (guess) guess.cardMessageId = messageId;
           remember?.();
         },
       };
     } catch (error) {
-      log("Waste card action failed", error);
+      log(recParsed ? "Recommendation approval action failed" : "Waste card action failed", error);
       return { type: "reply", text: APOLOGY };
     }
   }
