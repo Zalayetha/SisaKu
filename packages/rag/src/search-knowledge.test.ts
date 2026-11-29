@@ -1,7 +1,7 @@
 import { InMemoryVectorStore } from "@anvia/core/vector-store";
 import { describe, expect, it, vi } from "vitest";
 import { chunkMarkdownBySection } from "./chunking";
-import { loadEmissionFactorsChunks } from "./corpora";
+import { loadDonationRulesChunks, loadEmissionFactorsChunks } from "./corpora";
 import { ingestChunks } from "./ingest";
 import {
   createSearchKnowledgeTool,
@@ -195,20 +195,37 @@ describe("createSearchKnowledgeTool", () => {
   });
 });
 
-describe.skipIf(!process.env.QDRANT_URL)("Qdrant integration (emission_factors)", () => {
-  it("ingests emission_factors and retrieves top-5 chunks from Qdrant", async () => {
-    const qdrantUrl = process.env.QDRANT_URL!;
-    const collectionName = `knowledge_test_${Date.now()}`;
-    const handle = createQdrantKnowledgeStore({ qdrantUrl, collectionName });
-    const embeddingModel = createFakeEmbeddingModel();
+async function withTempQdrantCollection(
+  prefix: string,
+  run: (store: KnowledgeStore) => Promise<void>,
+) {
+  const qdrantUrl = process.env.QDRANT_URL!;
+  const collectionName = `${prefix}_${Date.now()}`;
+  const handle = createQdrantKnowledgeStore({ qdrantUrl, collectionName });
 
-    try {
-      await handle.ensure();
+  try {
+    await handle.ensure();
+    await run(handle.store);
+  } finally {
+    const native = (await handle.client.nativeClient()) as {
+      deleteCollection?: (name: string) => Promise<unknown>;
+    };
+    if (typeof native.deleteCollection === "function") {
+      await native.deleteCollection(collectionName);
+    }
+    await handle.close();
+  }
+}
+
+describe.skipIf(!process.env.QDRANT_URL)("Qdrant integration", () => {
+  it("ingests emission_factors and retrieves top-5 chunks from Qdrant", async () => {
+    await withTempQdrantCollection("knowledge_test_emission", async (store) => {
+      const embeddingModel = createFakeEmbeddingModel();
       const chunks = await loadEmissionFactorsChunks();
-      await ingestChunks({ store: handle.store, embeddingModel, chunks });
+      await ingestChunks({ store, embeddingModel, chunks });
 
       const tool = createSearchKnowledgeTool({
-        store: handle.store,
+        store,
         embeddingModel,
         outletId: "outlet-integration-test",
       });
@@ -223,14 +240,48 @@ describe.skipIf(!process.env.QDRANT_URL)("Qdrant integration (emission_factors)"
       expect(result.chunks).toHaveLength(SEARCH_TOP_K);
       expect(result.chunks.every((c) => c.corpus === "emission_factors")).toBe(true);
       expect(result.chunks.some((c) => c.content.includes("1.134"))).toBe(true);
-    } finally {
-      const native = (await handle.client.nativeClient()) as {
-        deleteCollection?: (name: string) => Promise<unknown>;
-      };
-      if (typeof native.deleteCollection === "function") {
-        await native.deleteCollection(collectionName);
+    });
+  });
+
+  it("ingests donation_rules from GRASP 2030 and retrieves top-5 eligibility chunks from Qdrant", async () => {
+    await withTempQdrantCollection("knowledge_test_donation", async (store) => {
+      const embeddingModel = createFakeEmbeddingModel();
+      const chunks = await loadDonationRulesChunks();
+      await ingestChunks({ store, embeddingModel, chunks });
+
+      const tool = createSearchKnowledgeTool({
+        store,
+        embeddingModel,
+        outletId: "outlet-integration-test",
+      });
+
+      const safetyResult = (await tool.call({
+        query: "keamanan pangan donasi makanan tanggal kedaluwarsa BPOM",
+        corpus: "donation_rules",
+      })) as SearchKnowledgeResult;
+
+      if (!("chunks" in safetyResult)) {
+        throw new Error(`Expected chunks, got error: ${safetyResult.error}`);
       }
-      await handle.close();
-    }
+      expect(safetyResult.chunks).toHaveLength(SEARCH_TOP_K);
+      expect(safetyResult.chunks.every((c) => c.corpus === "donation_rules")).toBe(true);
+      expect(
+        safetyResult.chunks.every((c) => /^grasp-2030\.pdf#page-\d+$/.test(c.source_ref)),
+      ).toBe(true);
+      expect(safetyResult.chunks.some((c) => /BPOM|kedaluwarsa|kadaluwarsa/i.test(c.content))).toBe(
+        true,
+      );
+
+      const halalResult = (await tool.call({
+        query: "sertifikasi halal Undang-Undang donasi pangan",
+        corpus: "donation_rules",
+      })) as SearchKnowledgeResult;
+
+      if (!("chunks" in halalResult)) {
+        throw new Error(`Expected chunks, got error: ${halalResult.error}`);
+      }
+      expect(halalResult.chunks).toHaveLength(SEARCH_TOP_K);
+      expect(halalResult.chunks.some((c) => /halal/i.test(c.content))).toBe(true);
+    });
   });
 });

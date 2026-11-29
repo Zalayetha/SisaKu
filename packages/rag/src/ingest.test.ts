@@ -1,6 +1,7 @@
 import { InMemoryVectorStore, matchesVectorFilter } from "@anvia/core/vector-store";
 import { describe, expect, it } from "vitest";
 import { chunkMarkdownBySection } from "./chunking";
+import { loadAllCorpusChunks, loadDonationRulesChunks } from "./corpora";
 import { ingestChunks, type DeletableKnowledgeStore } from "./ingest";
 import { createQdrantKnowledgeStore, resolveQdrantUrl } from "./store";
 import { createFakeEmbeddingModel } from "./testing/fake-embedder";
@@ -160,6 +161,32 @@ describe("ingestChunks", () => {
       "weekly_reports:outlet-minang:minang-w45.md#summary",
       "weekly_reports:outlet-rina:rina-w46.md#summary",
     ]);
+  });
+
+  it("loads and ingests committed GRASP 2030 donation_rules pages without LLAMA_CLOUD_API_KEY", async () => {
+    const first = await loadDonationRulesChunks();
+    const second = await loadDonationRulesChunks();
+
+    expect(first.length).toBeGreaterThan(50);
+    expect(first).toEqual(second);
+    expect(first.every((c) => c.corpus === "donation_rules")).toBe(true);
+    expect(first.every((c) => c.outlet_id === undefined)).toBe(true);
+    expect(first.every((c) => /^grasp-2030\.pdf#page-\d+$/.test(c.source_ref))).toBe(true);
+
+    const store = createDeletableStore();
+    const embeddingModel = createFakeEmbeddingModel();
+    const result = await ingestChunks({ store, embeddingModel, chunks: first.slice(0, 10) });
+    expect(result.upsertedCount).toBe(10);
+
+    const page = await store.inspect!({ limit: 10 });
+    expect(page.items.every((item) => item.metadata?.corpus === "donation_rules")).toBe(true);
+    expect(page.items.every((item) => item.metadata?.is_shared === true)).toBe(true);
+    expect(page.items.every((item) => item.metadata?.outlet_id === undefined)).toBe(true);
+
+    const allChunks = await loadAllCorpusChunks();
+    const corpora = new Set(allChunks.map((c) => c.corpus));
+    expect(corpora.has("emission_factors")).toBe(true);
+    expect(corpora.has("donation_rules")).toBe(true);
   });
 });
 
