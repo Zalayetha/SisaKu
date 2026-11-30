@@ -1,5 +1,12 @@
+import type { EmbeddingModel } from "@anvia/core/embeddings";
 import { QdrantVectorClient, type QdrantClientLike, type QdrantVectorStore } from "@anvia/qdrant";
-import { EMBEDDING_DIMENSIONS, KNOWLEDGE_COLLECTION, type KnowledgeMetadata } from "./types";
+import { createEmbeddingModel } from "./config";
+import {
+  EMBEDDING_DIMENSIONS,
+  KNOWLEDGE_COLLECTION,
+  type KnowledgeMetadata,
+  type KnowledgeStore,
+} from "./types";
 
 type QdrantNativeIndexClient = QdrantClientLike & {
   createPayloadIndex?: (
@@ -64,5 +71,39 @@ export function createQdrantKnowledgeStore(options: {
     async close() {
       await client.close();
     },
+  };
+}
+
+export type OptionalKnowledgeHandle = {
+  readonly store: Pick<KnowledgeStore, "search">;
+  readonly embeddingModel: EmbeddingModel;
+  readonly log: (message: string, error?: unknown) => void;
+  close(): Promise<void>;
+};
+
+/**
+ * Initializes the Qdrant knowledge store and embedding model for an agent runtime.
+ * When `QDRANT_URL` is unset or blank, logs one startup warning and returns `undefined` so the
+ * caller degrades gracefully by omitting `search_knowledge` (ADR 0021).
+ */
+export function initOptionalKnowledge(options: {
+  readonly appName: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly warn?: (message: string, error?: unknown) => void;
+}): OptionalKnowledgeHandle | undefined {
+  const env = options.env ?? process.env;
+  const warn = options.warn ?? ((message, error) => console.warn(message, error ?? ""));
+  const qdrantUrl = env.QDRANT_URL?.trim();
+  if (!qdrantUrl) {
+    warn(`QDRANT_URL is not set; starting ${options.appName} without search_knowledge.`);
+    return undefined;
+  }
+  const qdrant = createQdrantKnowledgeStore({ qdrantUrl });
+  const embeddingModel = createEmbeddingModel(env);
+  return {
+    store: qdrant.store,
+    embeddingModel,
+    log: warn,
+    close: () => qdrant.close(),
   };
 }

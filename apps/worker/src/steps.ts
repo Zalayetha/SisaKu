@@ -1,6 +1,7 @@
 import type { CompletionModel } from "@anvia/core";
 import type { AgentObservabilityOptions, AgentTraceOptions } from "@anvia/core/observability";
 import type { McpServer } from "@anvia/core/mcp";
+import type { SpikeKnowledge } from "@sisaku/agents";
 import type { PipelineStep } from "@sisaku/db";
 import * as z from "zod";
 import { createAnalyzeStep } from "./analyze";
@@ -73,13 +74,15 @@ export type StepDeps = {
   readonly model: CompletionModel;
   /** Optional Open-Meteo MCP server for tomorrow's rain forecast (ADR 0019). */
   readonly weatherServer?: McpServer | undefined;
+  /** Optional Qdrant + embedding model for Spike Investigator search_knowledge (ADR 0018, ADR 0021). */
+  readonly knowledge?: SpikeKnowledge | undefined;
 };
 
 /** The nightly pipeline's steps. */
-export function defaultSteps({ model, weatherServer }: StepDeps): PipelineSteps {
+export function defaultSteps({ model, weatherServer, knowledge }: StepDeps): PipelineSteps {
   return {
     ingest: ingestStep,
-    analyze: createAnalyzeStep({ model }),
+    analyze: createAnalyzeStep({ model, knowledge }),
     forecast: createForecastStep({ model, weatherServer }),
     recommend: recommendStep,
     report: stubStep("report"),
