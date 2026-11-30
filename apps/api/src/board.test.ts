@@ -67,11 +67,23 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Bull Board", { timeout: 30_000 }, 
   const start = () => runs.startManual({ outlet: ids.outletA, date: "2026-03-01" });
 
   function startWorker(steps: Partial<Record<string, StepDefinition>> = {}) {
+    const stubReport: StepDefinition = {
+      name: "report",
+      output: z.object({ stub: z.literal(true) }),
+      run: async () => ({ stub: true }),
+    };
+    const hasUpstreamOverride = Boolean(
+      steps.ingest || steps.analyze || steps.forecast || steps.recommend,
+    );
     const worker = createPipelineWorker({
       db,
       servers: mcp.servers,
       redis: redis.redis,
-      steps: { ...TEST_STEPS, ...steps },
+      steps: {
+        ...TEST_STEPS,
+        ...(hasUpstreamOverride && !steps.report ? { report: stubReport } : {}),
+        ...steps,
+      },
       log: () => undefined,
     });
     workers.push(worker);

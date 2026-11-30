@@ -8,6 +8,7 @@ import { createAnalyzeStep } from "./analyze";
 import { createForecastStep } from "./forecast";
 import { ingestStep } from "./ingest";
 import { recommendStep } from "./recommend";
+import { createReportStep } from "./report";
 import type { Db, Tx } from "./runs";
 
 /** Thrown by a step when trying again cannot help, so it gets no other attempt. */
@@ -61,13 +62,6 @@ export const DEFAULT_TIME_LIMIT_MS = 5 * 60 * 1000;
 
 export type PipelineSteps = { readonly [Step in PipelineStep]: StepDefinition };
 
-const stubOutput = z.object({ stub: z.literal(true) });
-
-/** Holds a step's place until its own issue builds it. Writes no domain rows. */
-function stubStep(name: PipelineStep): StepDefinition<z.infer<typeof stubOutput>> {
-  return { name, output: stubOutput, run: async () => ({ stub: true }) };
-}
-
 /** What the pipeline's own steps are built with. */
 export type StepDeps = {
   /** The model every agent a step runs uses (technical design: one model for every agent). */
@@ -85,6 +79,6 @@ export function defaultSteps({ model, weatherServer, knowledge }: StepDeps): Pip
     analyze: createAnalyzeStep({ model, knowledge }),
     forecast: createForecastStep({ model, weatherServer }),
     recommend: recommendStep,
-    report: stubStep("report"),
+    report: createReportStep(),
   };
 }

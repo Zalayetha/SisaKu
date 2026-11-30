@@ -28,6 +28,7 @@
   },
   "devDependencies": {
     "@anvia/mcp": "1.2.7",
+    "@sisaku/impact-mcp": "workspace:*",
     "@sisaku/kitchen-mcp": "workspace:*",
     "tsx": "^4.19.0"
   }

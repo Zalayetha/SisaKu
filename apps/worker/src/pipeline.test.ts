@@ -51,13 +51,31 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("nightly pipeline", () => {
   });
 
   function startWorker(extra: Partial<PipelineWorkerDeps> = {}) {
+    let steps = extra.steps ?? TEST_STEPS;
+    if (extra.steps && extra.steps.report === TEST_STEPS.report) {
+      const hasUpstreamOverride =
+        extra.steps.ingest !== TEST_STEPS.ingest ||
+        extra.steps.analyze !== TEST_STEPS.analyze ||
+        extra.steps.forecast !== TEST_STEPS.forecast ||
+        extra.steps.recommend !== TEST_STEPS.recommend;
+      if (hasUpstreamOverride) {
+        steps = {
+          ...extra.steps,
+          report: {
+            name: "report",
+            output: z.object({ stub: z.literal(true) }),
+            run: async () => ({ stub: true }),
+          },
+        };
+      }
+    }
     const worker = createPipelineWorker({
       db,
       servers: mcp.servers,
-      steps: TEST_STEPS,
       redis: redis.redis,
       log: () => undefined,
       ...extra,
+      steps,
     });
     workers.push(worker);
     return worker;
@@ -123,7 +141,14 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("nightly pipeline", () => {
         1,
         expect.objectContaining({ target_date: "2026-03-02", total_items: 2 }),
       ],
-      ["report", "succeeded", 1, { stub: true }],
+      [
+        "report",
+        "succeeded",
+        1,
+        expect.objectContaining({
+          reports: [expect.objectContaining({ kind: "daily_brief", business_date: DATE })],
+        }),
+      ],
     ]);
     for (const job of jobs) {
       expect(job.startedAt).toBeInstanceOf(Date);

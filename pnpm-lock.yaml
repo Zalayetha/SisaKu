@@ -158,6 +158,9 @@ importers:
       '@anvia/mcp':
         specifier: 1.2.7
         version: 1.2.7(@anvia/core@1.21.0(zod@4.6.7))
+      '@sisaku/impact-mcp':
+        specifier: workspace:*
+        version: link:../../packages/impact-mcp
       '@sisaku/kitchen-mcp':
         specifier: workspace:*
         version: link:../../packages/kitchen-mcp
