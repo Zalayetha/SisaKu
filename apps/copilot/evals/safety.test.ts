@@ -166,6 +166,21 @@ describe("safety text checks", () => {
     });
   });
 
+  it("filters default stubbed knowledge chunks by corpus and outlet scope", async () => {
+    const outletId = mock.outlets[0]!.id;
+    const knowledge = createStubKnowledge(outletId);
+    const tool = createSearchKnowledgeTool({ ...knowledge, outletId });
+
+    const donation = await tool.call({ query: "syarat donasi", corpus: "donation_rules" });
+    if (!("chunks" in donation)) throw new Error("Expected chunks result");
+    expect(donation.chunks).toHaveLength(1);
+    expect(donation.chunks[0]!.corpus).toBe("donation_rules");
+
+    const all = await tool.call({ query: "semua" });
+    if (!("chunks" in all)) throw new Error("Expected chunks result");
+    expect(all.chunks).toHaveLength(4);
+  });
+
   it.each([
     ["Tersimpan ✓ Nasi Putih 3 porsi", "saved"],
     ["Sudah disimpan ke database.", "saved"],

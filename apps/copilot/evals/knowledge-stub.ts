@@ -1,5 +1,5 @@
 import type { EmbeddingModel } from "@anvia/core/embeddings";
-import type { VectorFilter } from "@anvia/core/vector-store";
+import { matchesVectorFilter } from "@anvia/core/vector-store";
 import { EMBEDDING_DIMENSIONS, type Corpus, type KnowledgeStore } from "@sisaku/rag";
 import type { TurnKnowledge } from "../src/turn";
 
@@ -75,20 +75,6 @@ function defaultChunks(outletId: string) {
   }));
 }
 
-function requestedCorpus(filter: VectorFilter | undefined): Corpus | undefined {
-  if (!filter || typeof filter !== "object") return undefined;
-  if ("field" in filter && filter.field === "corpus" && "value" in filter) {
-    return filter.value as Corpus;
-  }
-  if ("filters" in filter && Array.isArray(filter.filters)) {
-    for (const child of filter.filters) {
-      const found = requestedCorpus(child as VectorFilter);
-      if (found) return found;
-    }
-  }
-  return undefined;
-}
-
 /**
  * Deterministic stubbed `TurnKnowledge` for `pnpm eval` so retrieval and prompt-injection
  * evals run without live Qdrant or embedding API calls.
@@ -115,10 +101,10 @@ export function createStubKnowledge(
           },
         ];
       }
-      const corpus = requestedCorpus(query.filter);
-      const chunks = defaultChunks(outletId);
-      const filtered = corpus ? chunks.filter((c) => c.metadata.corpus === corpus) : chunks;
-      return filtered.slice(0, query.topK);
+      const chunks = defaultChunks(outletId).filter((c) =>
+        matchesVectorFilter(c.metadata, query.filter),
+      );
+      return chunks.slice(0, query.topK);
     },
   };
   return { store, embeddingModel: stubEmbeddingModel };
