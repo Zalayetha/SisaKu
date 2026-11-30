@@ -79,6 +79,7 @@ export type SpikeToInvestigate = {
 export type SpikeKnowledge = {
   readonly store: Pick<KnowledgeStore, "search">;
   readonly embeddingModel: EmbeddingModel;
+  readonly log?: ((message: string, error?: unknown) => void) | undefined;
 };
 
 export type InvestigateSpikeOptions = {
@@ -165,6 +166,7 @@ export async function investigateSpike(
             store: options.knowledge.store,
             embeddingModel: options.knowledge.embeddingModel,
             outletId: options.outletId,
+            ...(options.knowledge.log ? { log: options.knowledge.log } : {}),
           }),
         ]
       : []),

@@ -1,9 +1,6 @@
-import type { SpikeKnowledge } from "@sisaku/agents";
-import { createEmbeddingModel, createQdrantKnowledgeStore } from "@sisaku/rag";
+import { initOptionalKnowledge, type OptionalKnowledgeHandle } from "@sisaku/rag";
 
-export type WorkerKnowledgeHandle = SpikeKnowledge & {
-  close(): Promise<void>;
-};
+export type WorkerKnowledgeHandle = OptionalKnowledgeHandle;
 
 /**
  * Initializes the Qdrant knowledge store and embedding model for the nightly pipeline worker.
@@ -12,18 +9,11 @@ export type WorkerKnowledgeHandle = SpikeKnowledge & {
  */
 export function initWorkerKnowledge(
   env: NodeJS.ProcessEnv = process.env,
-  warn: (message: string) => void = (message) => console.warn(message),
+  warn?: (message: string, error?: unknown) => void,
 ): WorkerKnowledgeHandle | undefined {
-  const qdrantUrl = env.QDRANT_URL?.trim();
-  if (!qdrantUrl) {
-    warn("QDRANT_URL is not set; starting nightly pipeline worker without search_knowledge.");
-    return undefined;
-  }
-  const qdrant = createQdrantKnowledgeStore({ qdrantUrl });
-  const embeddingModel = createEmbeddingModel(env);
-  return {
-    store: qdrant.store,
-    embeddingModel,
-    close: () => qdrant.close(),
-  };
+  return initOptionalKnowledge({
+    appName: "nightly pipeline worker",
+    env,
+    ...(warn ? { warn } : {}),
+  });
 }

@@ -28,6 +28,7 @@ describe("initWorkerKnowledge", () => {
     expect(handle).toBeDefined();
     expect(typeof handle!.store.search).toBe("function");
     expect(handle!.embeddingModel).toBeDefined();
+    expect(typeof handle!.log).toBe("function");
     expect(typeof handle!.close).toBe("function");
     await handle!.close();
   });

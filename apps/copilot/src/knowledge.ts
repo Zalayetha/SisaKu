@@ -1,11 +1,6 @@
-import type { EmbeddingModel } from "@anvia/core/embeddings";
-import { createEmbeddingModel, createQdrantKnowledgeStore, type KnowledgeStore } from "@sisaku/rag";
+import { initOptionalKnowledge, type OptionalKnowledgeHandle } from "@sisaku/rag";
 
-export type KnowledgeHandle = {
-  readonly store: Pick<KnowledgeStore, "search">;
-  readonly embeddingModel: EmbeddingModel;
-  close(): Promise<void>;
-};
+export type KnowledgeHandle = OptionalKnowledgeHandle;
 
 /**
  * Initializes the Qdrant knowledge store and embedding model for Kitchen Copilot.
@@ -14,18 +9,11 @@ export type KnowledgeHandle = {
  */
 export function initKnowledge(
   env: NodeJS.ProcessEnv = process.env,
-  warn: (message: string) => void = (message) => console.warn(message),
+  warn?: (message: string, error?: unknown) => void,
 ): KnowledgeHandle | undefined {
-  const qdrantUrl = env.QDRANT_URL?.trim();
-  if (!qdrantUrl) {
-    warn("QDRANT_URL is not set; starting Kitchen Copilot without search_knowledge.");
-    return undefined;
-  }
-  const qdrant = createQdrantKnowledgeStore({ qdrantUrl });
-  const embeddingModel = createEmbeddingModel(env);
-  return {
-    store: qdrant.store,
-    embeddingModel,
-    close: () => qdrant.close(),
-  };
+  return initOptionalKnowledge({
+    appName: "Kitchen Copilot",
+    env,
+    ...(warn ? { warn } : {}),
+  });
 }

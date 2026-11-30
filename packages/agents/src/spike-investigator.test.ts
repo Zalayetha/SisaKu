@@ -285,4 +285,26 @@ describe("investigateSpike knowledge wiring", () => {
       `Tool call limit of ${MAX_INVESTIGATION_TOOL_CALLS} reached`,
     );
   });
+
+  it("logs search_knowledge backend errors via knowledge.log and continues the investigation", async () => {
+    const log = vi.fn();
+    const search = vi.fn().mockRejectedValue(new Error("ECONNREFUSED 127.0.0.1:6333"));
+    const model = new ScriptedModel([
+      { toolCall: { name: SEARCH_KNOWLEDGE_TOOL_NAME, input: { query: "rendang storage" } } },
+      { text: '{"kind":"spoilage","evidence":"All 3 entries were spoilage."}' },
+    ]);
+
+    const explanation = await investigateSpike({
+      model,
+      servers: [makeStubMcpServer()],
+      outletId: OUTLET_A,
+      timezone: "Asia/Jakarta",
+      spike: SAMPLE_SPIKE,
+      knowledge: { store: { search }, embeddingModel: makeFakeEmbedder(), log },
+    });
+
+    expect(explanation).toEqual({ kind: "spoilage", evidence: "All 3 entries were spoilage." });
+    expect(model.lastToolResult()).toContain('"unavailable":true');
+    expect(log).toHaveBeenCalledWith("search_knowledge backend failed", expect.any(Error));
+  });
 });
