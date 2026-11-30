@@ -1,45 +1,18 @@
-import { InMemoryVectorStore, matchesVectorFilter } from "@anvia/core/vector-store";
+import { InMemoryVectorStore } from "@anvia/core/vector-store";
 import { describe, expect, it } from "vitest";
 import { chunkMarkdownBySection } from "./chunking";
-import { loadAllCorpusChunks, loadDonationRulesChunks } from "./corpora";
-import { ingestChunks, type DeletableKnowledgeStore } from "./ingest";
+import {
+  buildOutletIdsBySlug,
+  loadAllCorpusChunks,
+  loadDonationRulesChunks,
+  loadRecipesChunks,
+  loadWeeklyReportsChunks,
+} from "./corpora";
+import { ingestChunks } from "./ingest";
 import { createQdrantKnowledgeStore, resolveQdrantUrl } from "./store";
+import { createDeletableStore } from "./testing/deletable-store";
 import { createFakeEmbeddingModel } from "./testing/fake-embedder";
 import { EMBEDDING_DIMENSIONS, type KnowledgeMetadata } from "./types";
-
-function createDeletableStore(): DeletableKnowledgeStore {
-  const deletedIds = new Set<string>();
-  const inner = new InMemoryVectorStore<string, KnowledgeMetadata>({
-    dimensions: EMBEDDING_DIMENSIONS,
-    metric: "cosine",
-  });
-  return {
-    ensure: () => inner.ensure(),
-    validate: () => inner.validate(),
-    async upsert(options) {
-      for (const doc of options.documents) {
-        deletedIds.delete(doc.id);
-      }
-      await inner.upsert(options);
-    },
-    async search(request) {
-      const results = await inner.search(request);
-      return results.filter((r) => !deletedIds.has(r.id));
-    },
-    async inspect(request) {
-      const all = inner
-        .values()
-        .filter((d) => !deletedIds.has(d.id) && matchesVectorFilter(d.metadata, request.filter))
-        .map((d) => ({ id: d.id, document: d.document, metadata: d.metadata }));
-      return { items: all.slice(0, request.limit) };
-    },
-    async delete({ documentIds }) {
-      for (const id of documentIds) {
-        deletedIds.add(id);
-      }
-    },
-  };
-}
 
 describe("ingestChunks", () => {
   it("upserts chunks with required payload fields and is idempotent on re-run", async () => {
@@ -183,10 +156,111 @@ describe("ingestChunks", () => {
     expect(page.items.every((item) => item.metadata?.is_shared === true)).toBe(true);
     expect(page.items.every((item) => item.metadata?.outlet_id === undefined)).toBe(true);
 
-    const allChunks = await loadAllCorpusChunks();
+    const outletIds = buildOutletIdsBySlug([
+      { id: "outlet-rina", name: "Warung Rina" },
+      { id: "outlet-minang", name: "Rumah Makan Sari Minang" },
+    ]);
+    const allChunks = await loadAllCorpusChunks(outletIds);
     const corpora = new Set(allChunks.map((c) => c.corpus));
     expect(corpora.has("emission_factors")).toBe(true);
     expect(corpora.has("donation_rules")).toBe(true);
+  });
+
+  it("loads 10-15 authored recipes and SOPs with section-level source_ref and deterministic IDs", async () => {
+    const first = await loadRecipesChunks();
+    const second = await loadRecipesChunks();
+
+    expect(first).toEqual(second);
+    const uniqueFiles = new Set(first.map((c) => c.source_ref.split("#")[0]));
+    expect(uniqueFiles.size).toBeGreaterThanOrEqual(10);
+    expect(uniqueFiles.size).toBeLessThanOrEqual(15);
+    expect(first.every((c) => c.corpus === "recipes")).toBe(true);
+    expect(first.every((c) => c.outlet_id === undefined)).toBe(true);
+    expect(first.every((c) => /^[a-z0-9-]+\.md#[a-z0-9-]+$/.test(c.source_ref))).toBe(true);
+    expect(first.every((c) => c.id === `recipes:${c.source_ref}`)).toBe(true);
+
+    // Every seeded menu item should be represented
+    for (const file of [
+      "nasi-putih.md",
+      "rendang-sapi.md",
+      "ayam-goreng.md",
+      "ikan-bakar.md",
+      "telur-balado.md",
+      "tempe-orek.md",
+      "sayur-lodeh.md",
+      "gado-gado.md",
+      "es-campur.md",
+      "kolak-pisang.md",
+    ]) {
+      expect(uniqueFiles.has(file)).toBe(true);
+    }
+  });
+
+  it("loads 2-4 outlet-scoped weekly reports per mock outlet with resolved outlet_id and wires all 4 corpora", async () => {
+    const outletIds = buildOutletIdsBySlug([
+      { id: "outlet-rina", name: "Warung Rina" },
+      { id: "outlet-minang", name: "Rumah Makan Sari Minang" },
+    ]);
+    const rinaId = outletIds["warung-rina"];
+    const minangId = outletIds["rumah-makan-sari-minang"];
+    expect(rinaId).toBe("outlet-rina");
+    expect(minangId).toBe("outlet-minang");
+
+    const first = await loadWeeklyReportsChunks(outletIds);
+    const second = await loadWeeklyReportsChunks(outletIds);
+    expect(first).toEqual(second);
+
+    expect(first.every((c) => c.corpus === "weekly_reports")).toBe(true);
+    expect(first.every((c) => typeof c.outlet_id === "string" && c.outlet_id.length > 0)).toBe(
+      true,
+    );
+    expect(first.every((c) => /^[a-z0-9-]+\.md#[a-z0-9-]+$/.test(c.source_ref))).toBe(true);
+    expect(first.every((c) => c.id === `weekly_reports:${c.outlet_id}:${c.source_ref}`)).toBe(true);
+
+    const rinaReports = new Set(
+      first.filter((c) => c.outlet_id === rinaId).map((c) => c.source_ref.split("#")[0]),
+    );
+    const minangReports = new Set(
+      first.filter((c) => c.outlet_id === minangId).map((c) => c.source_ref.split("#")[0]),
+    );
+    expect(rinaReports.size).toBeGreaterThanOrEqual(2);
+    expect(rinaReports.size).toBeLessThanOrEqual(4);
+    expect(minangReports.size).toBeGreaterThanOrEqual(2);
+    expect(minangReports.size).toBeLessThanOrEqual(4);
+
+    // Respect each outlet's menuSkip
+    const rinaText = first
+      .filter((c) => c.outlet_id === rinaId)
+      .map((c) => c.content)
+      .join("\n");
+    const minangText = first
+      .filter((c) => c.outlet_id === minangId)
+      .map((c) => c.content)
+      .join("\n");
+    expect(rinaText).not.toContain("Kolak Pisang");
+    expect(minangText).not.toContain("Gado-gado");
+
+    // All four corpora wired into loadAllCorpusChunks and idempotent on re-ingest
+    const allChunks = await loadAllCorpusChunks(outletIds);
+    const corpora = new Set(allChunks.map((c) => c.corpus));
+    expect(corpora).toEqual(
+      new Set(["emission_factors", "donation_rules", "recipes", "weekly_reports"]),
+    );
+
+    const store = createDeletableStore();
+    const embeddingModel = createFakeEmbeddingModel();
+    const sample = [
+      ...allChunks.filter((c) => c.corpus === "emission_factors").slice(0, 2),
+      ...allChunks.filter((c) => c.corpus === "donation_rules").slice(0, 2),
+      ...allChunks.filter((c) => c.corpus === "recipes").slice(0, 2),
+      ...allChunks.filter((c) => c.corpus === "weekly_reports").slice(0, 2),
+    ];
+    const run1 = await ingestChunks({ store, embeddingModel, chunks: sample, prune: true });
+    const run2 = await ingestChunks({ store, embeddingModel, chunks: sample, prune: true });
+    expect(run1).toEqual({ upsertedCount: sample.length, deletedCount: 0 });
+    expect(run2).toEqual({ upsertedCount: sample.length, deletedCount: 0 });
+    const inspected = await store.inspect!({ limit: 50 });
+    expect(inspected.items).toHaveLength(sample.length);
   });
 });
 

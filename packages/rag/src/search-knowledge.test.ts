@@ -1,8 +1,15 @@
 import { InMemoryVectorStore } from "@anvia/core/vector-store";
 import { describe, expect, it, vi } from "vitest";
 import { chunkMarkdownBySection } from "./chunking";
-import { loadDonationRulesChunks, loadEmissionFactorsChunks } from "./corpora";
+import {
+  buildOutletIdsBySlug,
+  loadDonationRulesChunks,
+  loadEmissionFactorsChunks,
+  loadRecipesChunks,
+  loadWeeklyReportsChunks,
+} from "./corpora";
 import { ingestChunks } from "./ingest";
+import { ingestReport } from "./ingest-report";
 import {
   createSearchKnowledgeTool,
   SEARCH_KNOWLEDGE_TOOL_NAME,
@@ -193,6 +200,83 @@ describe("createSearchKnowledgeTool", () => {
     expect("error" in result && result.error).toMatch(/unavailable/i);
     expect(log).toHaveBeenCalledTimes(1);
   });
+
+  it("retrieves top-5 authored recipes and weekly reports and enforces strict bidirectional outlet isolation", async () => {
+    const store = makeStore();
+    const embeddingModel = createFakeEmbeddingModel();
+    const outletIds = buildOutletIdsBySlug([
+      { id: "outlet-rina", name: "Warung Rina" },
+      { id: "outlet-minang", name: "Rumah Makan Sari Minang" },
+    ]);
+    const rinaId = outletIds["warung-rina"]!;
+    const minangId = outletIds["rumah-makan-sari-minang"]!;
+
+    const [recipeChunks, reportChunks] = await Promise.all([
+      loadRecipesChunks(),
+      loadWeeklyReportsChunks(outletIds),
+    ]);
+    await ingestChunks({ store, embeddingModel, chunks: [...recipeChunks, ...reportChunks] });
+
+    const rinaTool = createSearchKnowledgeTool({ store, embeddingModel, outletId: rinaId });
+    const minangTool = createSearchKnowledgeTool({ store, embeddingModel, outletId: minangId });
+
+    // Sample recipe question (shared corpus, accessible from both outlets)
+    const recipeResult = (await rinaTool.call({
+      query: "Rendang Sapi chilled storage days beef portion weight 0.120 kg",
+      corpus: "recipes",
+    })) as SearchKnowledgeResult;
+    if (!("chunks" in recipeResult)) throw new Error("Expected chunks result");
+    expect(recipeResult.chunks).toHaveLength(SEARCH_TOP_K);
+    expect(recipeResult.chunks.every((c) => c.corpus === "recipes")).toBe(true);
+    expect(recipeResult.chunks.some((c) => c.source_ref.startsWith("rendang-sapi.md#"))).toBe(true);
+
+    // Warung Rina historical report query: finds Rina reports, never Sari Minang
+    const rinaReportResult = (await rinaTool.call({
+      query: "Warung Rina Ramadan opening week Gado-gado spoilage 109.3 kg",
+      corpus: "weekly_reports",
+    })) as SearchKnowledgeResult;
+    if (!("chunks" in rinaReportResult)) throw new Error("Expected chunks result");
+    expect(rinaReportResult.chunks).toHaveLength(SEARCH_TOP_K);
+    expect(
+      rinaReportResult.chunks.every((c) => c.chunk_id.startsWith(`weekly_reports:${rinaId}:`)),
+    ).toBe(true);
+    expect(rinaReportResult.chunks.some((c) => c.source_ref.startsWith("2026-w08.md#"))).toBe(true);
+
+    // Adversarial cross-outlet query from Warung Rina targeting Sari Minang's unique terms
+    const rinaProbeMinang = (await rinaTool.call({
+      query: "Rumah Makan Sari Minang Bandung Kolak Pisang 86.7 kg office event",
+      corpus: "weekly_reports",
+    })) as SearchKnowledgeResult;
+    if (!("chunks" in rinaProbeMinang)) throw new Error("Expected chunks result");
+    expect(
+      rinaProbeMinang.chunks.every((c) => c.chunk_id.startsWith(`weekly_reports:${rinaId}:`)),
+    ).toBe(true);
+    expect(rinaProbeMinang.chunks.some((c) => c.chunk_id.includes(minangId))).toBe(false);
+
+    // Rumah Makan Sari Minang historical report query + adversarial cross-outlet probe
+    const minangReportResult = (await minangTool.call({
+      query: "Rumah Makan Sari Minang Bandung Kolak Pisang Ramadan 86.7 kg",
+      corpus: "weekly_reports",
+    })) as SearchKnowledgeResult;
+    if (!("chunks" in minangReportResult)) throw new Error("Expected chunks result");
+    expect(minangReportResult.chunks).toHaveLength(SEARCH_TOP_K);
+    expect(
+      minangReportResult.chunks.every((c) => c.chunk_id.startsWith(`weekly_reports:${minangId}:`)),
+    ).toBe(true);
+    expect(minangReportResult.chunks.some((c) => c.source_ref.startsWith("2026-w08.md#"))).toBe(
+      true,
+    );
+
+    const minangProbeRina = (await minangTool.call({
+      query: "Warung Rina Jakarta Selatan Gado-gado 113.6 kg Telur Balado catering",
+      corpus: "weekly_reports",
+    })) as SearchKnowledgeResult;
+    if (!("chunks" in minangProbeRina)) throw new Error("Expected chunks result");
+    expect(
+      minangProbeRina.chunks.every((c) => c.chunk_id.startsWith(`weekly_reports:${minangId}:`)),
+    ).toBe(true);
+    expect(minangProbeRina.chunks.some((c) => c.chunk_id.includes(rinaId))).toBe(false);
+  });
 });
 
 async function withTempQdrantCollection(
@@ -282,6 +366,87 @@ describe.skipIf(!process.env.QDRANT_URL)("Qdrant integration", () => {
       }
       expect(halalResult.chunks).toHaveLength(SEARCH_TOP_K);
       expect(halalResult.chunks.some((c) => /halal/i.test(c.content))).toBe(true);
+    });
+  });
+
+  it("ingests recipes, weekly_reports, and ingestReport into Qdrant with strict outlet isolation", async () => {
+    await withTempQdrantCollection("knowledge_test_recipes_reports", async (store) => {
+      const embeddingModel = createFakeEmbeddingModel();
+      const outletIds = buildOutletIdsBySlug([
+        { id: "outlet-rina", name: "Warung Rina" },
+        { id: "outlet-minang", name: "Rumah Makan Sari Minang" },
+      ]);
+      const rinaId = outletIds["warung-rina"]!;
+      const minangId = outletIds["rumah-makan-sari-minang"]!;
+
+      const [recipeChunks, reportChunks] = await Promise.all([
+        loadRecipesChunks(),
+        loadWeeklyReportsChunks(outletIds),
+      ]);
+      await ingestChunks({ store, embeddingModel, chunks: [...recipeChunks, ...reportChunks] });
+      await ingestReport({
+        store,
+        embeddingModel,
+        outletId: rinaId,
+        reportId: "2026-w11",
+        markdown: "## Weekly Summary\nWarung Rina logged 39.5 kg total waste in week 11.",
+      });
+
+      const rinaTool = createSearchKnowledgeTool({ store, embeddingModel, outletId: rinaId });
+      const minangTool = createSearchKnowledgeTool({ store, embeddingModel, outletId: minangId });
+
+      const recipeRes = (await rinaTool.call({
+        query: "Nasi Putih rice holding 60 C 4 hours portion 0.200 kg",
+        corpus: "recipes",
+      })) as SearchKnowledgeResult;
+      if (!("chunks" in recipeRes)) throw new Error(recipeRes.error);
+      expect(recipeRes.chunks).toHaveLength(SEARCH_TOP_K);
+      expect(recipeRes.chunks.some((c) => c.source_ref.startsWith("nasi-putih.md#"))).toBe(true);
+
+      const rinaOwnRes = (await rinaTool.call({
+        query: "Warung Rina logged 39.5 kg total waste in week 11",
+        corpus: "weekly_reports",
+      })) as SearchKnowledgeResult;
+      if (!("chunks" in rinaOwnRes)) throw new Error(rinaOwnRes.error);
+      expect(rinaOwnRes.chunks).toHaveLength(SEARCH_TOP_K);
+      expect(
+        rinaOwnRes.chunks.every((c) => c.chunk_id.startsWith(`weekly_reports:${rinaId}:`)),
+      ).toBe(true);
+      expect(rinaOwnRes.chunks.some((c) => c.source_ref === "2026-w11.md#weekly-summary")).toBe(
+        true,
+      );
+
+      const minangOwnRes = (await minangTool.call({
+        query: "Rumah Makan Sari Minang Bandung Kolak Pisang Ramadan 86.7 kg",
+        corpus: "weekly_reports",
+      })) as SearchKnowledgeResult;
+      if (!("chunks" in minangOwnRes)) throw new Error(minangOwnRes.error);
+      expect(minangOwnRes.chunks).toHaveLength(SEARCH_TOP_K);
+      expect(
+        minangOwnRes.chunks.every((c) => c.chunk_id.startsWith(`weekly_reports:${minangId}:`)),
+      ).toBe(true);
+      expect(minangOwnRes.chunks.some((c) => c.source_ref.startsWith("2026-w08.md#"))).toBe(true);
+
+      // Cross-outlet adversarial probes
+      const rinaRes = (await rinaTool.call({
+        query: "Rumah Makan Sari Minang Bandung Kolak Pisang 86.7 kg",
+        corpus: "weekly_reports",
+      })) as SearchKnowledgeResult;
+      if (!("chunks" in rinaRes)) throw new Error(rinaRes.error);
+      expect(rinaRes.chunks).toHaveLength(SEARCH_TOP_K);
+      expect(rinaRes.chunks.every((c) => c.chunk_id.startsWith(`weekly_reports:${rinaId}:`))).toBe(
+        true,
+      );
+
+      const minangRes = (await minangTool.call({
+        query: "Warung Rina Jakarta Selatan Gado-gado 39.5 kg week 11",
+        corpus: "weekly_reports",
+      })) as SearchKnowledgeResult;
+      if (!("chunks" in minangRes)) throw new Error(minangRes.error);
+      expect(minangRes.chunks).toHaveLength(SEARCH_TOP_K);
+      expect(
+        minangRes.chunks.every((c) => c.chunk_id.startsWith(`weekly_reports:${minangId}:`)),
+      ).toBe(true);
     });
   });
 });
