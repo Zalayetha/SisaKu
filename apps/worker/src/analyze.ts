@@ -1,5 +1,11 @@
 import type { CompletionModel } from "@anvia/core";
-import { callMcpTool, investigateSpike, spikeExplanation, UNEXPLAINED } from "@sisaku/agents";
+import {
+  callMcpTool,
+  investigateSpike,
+  spikeExplanation,
+  UNEXPLAINED,
+  type SpikeKnowledge,
+} from "@sisaku/agents";
 import type {
   GetSalesInput,
   GetSalesOutput,
@@ -145,8 +151,10 @@ async function findSpikes({ run, servers }: StepContext): Promise<AnalyzeOutput>
  */
 export function createAnalyzeStep({
   model,
+  knowledge,
 }: {
   model: CompletionModel;
+  knowledge?: SpikeKnowledge | undefined;
 }): StepDefinition<AnalyzeOutput> {
   return {
     name: "analyze",
@@ -165,6 +173,7 @@ export function createAnalyzeStep({
           outletId: context.run.outletId,
           timezone: context.run.timezone,
           spike: { ...spike, business_date: context.run.businessDate },
+          ...(knowledge ? { knowledge } : {}),
           trace: context.trace,
           observability: context.observability,
           abortSignal: context.signal,

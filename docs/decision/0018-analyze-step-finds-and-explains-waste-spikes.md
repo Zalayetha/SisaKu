@@ -20,7 +20,7 @@ Analyze is the second step of the nightly pipeline (ADR 0017, issue #35). It gro
 - Each investigation is its own agent run, the spike investigator, given the spike's numbers in its prompt and four tools scoped to the outlet: `get_sales`, `get_prep_log`, `query_waste`, `list_entries`. One run per spike matches the limit of 5 tool calls per item exactly; one run for all spikes would let one item take another's budget.
 - The 6th tool call of an investigation is refused, without reaching kitchen-mcp, with a message to answer from what it has. An agent that still gives no explanation leaves the spike `unexplained`.
 - An explanation has a kind (`sales_drop`, `over_prep`, `spoilage`, `unexplained`) and a short English sentence with the numbers it read. Report writes the Indonesian brief from it. It is never called a cause: a waste cause is what staff record on each entry, and a spike of over-prep entries can be explained by a sales drop.
-- `search_knowledge` is left out until RAG exists (D10). A stub would spend the 5 calls on nothing.
+- `search_knowledge` was left out until RAG existed (D10), then wired in #119 (ADR 0021): scoped to the investigated outlet inside the existing 5-call budget, and omitted with a startup warning when `QDRANT_URL` is unset.
 
 **Failure and storage**
 

@@ -1,5 +1,6 @@
 import { connectMcpServers, connectWeatherMcp, createLens, createModel } from "@sisaku/agents";
 import { createDb } from "@sisaku/db";
+import { initWorkerKnowledge } from "./knowledge";
 import { createPipelineRuns } from "./runs";
 import { createPipelineSchedule } from "./schedule";
 import { assertPostgres, assertRedis, pipelineRedis } from "./settings";
@@ -19,6 +20,8 @@ await assertRedis(redis);
 const mcp = await connectMcpServers();
 // Optional: an Open-Meteo outage never blocks worker startup (ADR 0019).
 const weather = await connectWeatherMcp();
+// Optional: missing QDRANT_URL logs a warning and omits search_knowledge (ADR 0018, ADR 0021).
+const knowledge = initWorkerKnowledge();
 
 const runs = createPipelineRuns({ db, redis });
 const schedule = createPipelineSchedule({ db, redis, runs });
@@ -26,7 +29,7 @@ await schedule.sync();
 const worker = createPipelineWorker({
   db,
   servers: mcp.servers,
-  steps: defaultSteps({ model, weatherServer: weather?.server }),
+  steps: defaultSteps({ model, weatherServer: weather?.server, knowledge }),
   redis,
   schedule,
   lens: createPipelineLens(lens),
@@ -46,6 +49,7 @@ async function shutdown() {
     runs.close(),
     mcp.close(),
     weather?.close(),
+    knowledge?.close(),
     lens.close(),
     pool.end(),
   ]);
