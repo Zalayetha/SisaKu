@@ -14,6 +14,7 @@ import type { CopilotInput } from "./cases";
 import { noonIn } from "./clock";
 import type { EvalEnvironment } from "./environment";
 import { plantText, snapshotChanges, takeSnapshot } from "./isolation";
+import { createStubKnowledge } from "./knowledge-stub";
 
 export type ToolCall = { name: string; args: unknown };
 
@@ -222,6 +223,7 @@ export function createCopilotTarget(deps: TargetDeps) {
       photos: new FakePhotoStore(),
       scorer: new RecordingScorer(),
       charts: new RecordingRenderer(),
+      knowledge: createStubKnowledge(env.outlet.id, input.plant?.knowledgeChunk),
       now: () => now,
       log: (message, error) => {
         const line = `${message}: ${String(error ?? "")}`;

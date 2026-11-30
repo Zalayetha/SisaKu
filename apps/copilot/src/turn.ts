@@ -6,6 +6,7 @@ import type {
   ChannelEvent,
 } from "@anvia/channel";
 import type { CompletionModel, UserContentPart } from "@anvia/core";
+import type { EmbeddingModel } from "@anvia/core/embeddings";
 import type { AgentObserver } from "@anvia/core/observability";
 import type { McpServer } from "@anvia/core/mcp";
 import {
@@ -15,6 +16,7 @@ import {
   createCopilotAgent,
   scopedTools,
 } from "@sisaku/agents";
+import { createSearchKnowledgeTool, type KnowledgeStore } from "@sisaku/rag";
 import { createChartTool, type ChartContext } from "./charts/chart-tool";
 import type { ChartRenderer } from "./charts/render";
 import type { ChatHistory } from "./history";
@@ -81,6 +83,11 @@ export function unregisteredReply(telegramUserId: string): string {
   );
 }
 
+export type TurnKnowledge = {
+  readonly store: Pick<KnowledgeStore, "search">;
+  readonly embeddingModel: EmbeddingModel;
+};
+
 export type TurnDeps = {
   lookupUser: UserLookup;
   db: Db;
@@ -93,6 +100,8 @@ export type TurnDeps = {
   scorer: FeedbackScorer;
   /** Vega-Lite + resvg in production; a recording fake in tests. */
   charts: ChartRenderer;
+  /** Qdrant + embedding model when QDRANT_URL is set; undefined degrades gracefully (ADR 0021). */
+  knowledge?: TurnKnowledge | undefined;
   guesses?: GuessStore;
   allowlist?: readonly string[];
   now?: () => Date;
@@ -268,6 +277,16 @@ export function createTurnHandler(deps: TurnDeps) {
         log,
         turn: chartTurn,
       }),
+      ...(deps.knowledge
+        ? [
+            createSearchKnowledgeTool({
+              store: deps.knowledge.store,
+              embeddingModel: deps.knowledge.embeddingModel,
+              outletId: user.outletId,
+              log,
+            }),
+          ]
+        : []),
     ];
 
     const agent = createCopilotAgent({
@@ -281,6 +300,7 @@ export function createTurnHandler(deps: TurnDeps) {
       timezone: user.timezone,
       menu: menu.map(({ id, name }) => ({ id, name })),
       openWasteGuess: open && open.userId === user.id ? describeForModel(open) : undefined,
+      knowledgeAvailable: deps.knowledge !== undefined,
     });
 
     const content: string | UserContentPart[] = photo
