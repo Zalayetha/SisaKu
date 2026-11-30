@@ -16,6 +16,7 @@ export type CopilotAgentOptions = {
   timezone: string;
   menu?: readonly { id: string; name: string }[] | undefined;
   openWasteGuess?: string | undefined;
+  knowledgeAvailable?: boolean | undefined;
   maxTurns?: number;
 };
 

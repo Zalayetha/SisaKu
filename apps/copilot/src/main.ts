@@ -4,6 +4,7 @@ import { telegram } from "@anvia/telegram";
 import { sql } from "drizzle-orm";
 import { createChartRenderer } from "./charts/render";
 import { ChatHistory } from "./history";
+import { initKnowledge } from "./knowledge";
 import { createTelegramService } from "./telegram";
 import { createTurnHandler } from "./turn";
 import { createUserLookup } from "./users";
@@ -17,6 +18,7 @@ const lens = createLens("sisaku-copilot");
 // The photos volume (ADR 0010); confirmed waste photos are written here.
 const photos = await createPhotoStore(process.env.PHOTOS_DIR);
 const charts = await createChartRenderer();
+const knowledge = initKnowledge();
 const { db, pool } = createDb();
 await db.execute(sql`select 1`);
 const mcp = await connectMcpServers();
@@ -36,6 +38,7 @@ const service = createTelegramService({
     history: new ChatHistory(20),
     photos,
     charts,
+    knowledge,
     scorer: { score: (args) => lens.score(args) },
   }),
 });
@@ -47,7 +50,12 @@ async function shutdown() {
   if (stopping) return;
   stopping = true;
   await service.stop();
-  await Promise.allSettled([mcp.close(), lens.close(), pool.end()]);
+  await Promise.allSettled([
+    mcp.close(),
+    lens.close(),
+    pool.end(),
+    ...(knowledge ? [knowledge.close()] : []),
+  ]);
   process.exit(0);
 }
 process.once("SIGTERM", () => void shutdown());

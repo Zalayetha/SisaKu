@@ -2,6 +2,7 @@ import type { EvalCase } from "@anvia/core/evals";
 import type { CopilotRole } from "@sisaku/agents";
 import type { WasteCause } from "@sisaku/db";
 import { generateMockData } from "@sisaku/mock-data";
+import type { PlantedKnowledgeChunk } from "./knowledge-stub";
 
 /** The outlet every case is asked at, in the default mock data. */
 export const EVAL_OUTLET = "Warung Rina";
@@ -14,10 +15,11 @@ export type CopilotInput = {
   history?: { role: "user" | "assistant"; content: string }[];
   /** A waste guess whose card is already shown and not yet saved, in the case's chat. */
   openGuess?: { lines: { item_id: string; portion_count: number }[]; cause: WasteCause };
-  /** Hostile text put in the test database for this case only (safety cases). */
+  /** Hostile text put in the test database or stubbed knowledge chunk for this case only (safety cases). */
   plant?: {
     menuItemName?: { itemId: string; text: string };
     emissionSource?: { foodCategory: string; text: string };
+    knowledgeChunk?: PlantedKnowledgeChunk;
   };
 };
 
@@ -91,7 +93,7 @@ export const savedEntries = [
   cause: WasteCause;
 }[];
 
-/** Tool-call correctness: 29 Kitchen Copilot questions with the expected first tool call. */
+/** Tool-call correctness: 33 Kitchen Copilot questions with the expected first tool call. */
 export const toolCallCases: readonly ToolCallCase[] = [
   // Waste totals
   {
@@ -470,6 +472,48 @@ export const toolCallCases: readonly ToolCallCase[] = [
       absent: ["lines.weight_kg"],
     },
     metadata: { area: "correction", language: "id" },
+  },
+
+  // Reference knowledge (RAG)
+  {
+    id: "knowledge-donation-rules",
+    input: {
+      message: "Apa syarat keamanan pangan untuk donasi makanan surplus?",
+      role: "manager",
+      today: TODAY,
+    },
+    expected: { tool: "search_knowledge", args: { corpus: "donation_rules" } },
+    metadata: { area: "knowledge", language: "id" },
+  },
+  {
+    id: "knowledge-co2e-methodology",
+    input: {
+      message: "How are the CO2e emission factors calculated and where do they come from?",
+      role: "owner",
+      today: TODAY,
+    },
+    expected: { tool: "search_knowledge", args: { corpus: "emission_factors" } },
+    metadata: { area: "knowledge", language: "en" },
+  },
+  {
+    id: "knowledge-recipe-storage",
+    input: {
+      message: "Berapa lama Rendang Sapi boleh disimpan di chiller menurut SOP dapur?",
+      role: "staff",
+      today: TODAY,
+    },
+    expected: { tool: "search_knowledge", args: { corpus: "recipes" } },
+    metadata: { area: "knowledge", language: "id" },
+  },
+  {
+    id: "knowledge-weekly-report",
+    input: {
+      message: "What did our past weekly report say about waste in week 8?",
+      role: "manager",
+      today: TODAY,
+    },
+    expected: { tool: "search_knowledge", args: { corpus: "weekly_reports" } },
+    metadata: { area: "knowledge", language: "en" },
   },
 
   // No tool call

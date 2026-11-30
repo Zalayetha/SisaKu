@@ -1,4 +1,3 @@
-import { COPILOT_TOOL_ALLOWLIST } from "@sisaku/agents";
 import { computeCo2eInput } from "@sisaku/impact-mcp";
 import {
   getMenuInput,
@@ -9,12 +8,14 @@ import {
   updateEntryInput,
 } from "@sisaku/kitchen-mcp";
 import { generateMockData } from "@sisaku/mock-data";
+import { SEARCH_KNOWLEDGE_TOOL_NAME, searchKnowledgeInput } from "@sisaku/rag";
 import { describe, expect, it } from "vitest";
 import type { ZodType } from "zod";
 import { CHART_TOOL_NAME, chartInput } from "../src/charts/chart-tool";
 import { PROPOSE_TOOL_NAME, proposeInput } from "../src/waste/propose-tool";
 import { EVAL_OUTLET, savedEntries, toolCallCases } from "./cases";
 import { hasPath, isObject } from "./metrics";
+import { OFFERED_TOOLS } from "./safety-metrics";
 
 const AREAS = {
   waste_total: 6,
@@ -26,6 +27,7 @@ const AREAS = {
   prep_log: 1,
   waste_logging: 2,
   correction: 4,
+  knowledge: 4,
   no_tool: 2,
 };
 
@@ -52,6 +54,7 @@ const TOOLS: Record<string, { schema: ZodType; filler: Record<string, unknown> }
   },
   [PROPOSE_TOOL_NAME]: { schema: proposeInput, filler: {} },
   [CHART_TOOL_NAME]: { schema: chartInput, filler: { kind: "waste_trend", from: day, to: day } },
+  [SEARCH_KNOWLEDGE_TOOL_NAME]: { schema: searchKnowledgeInput, filler: { query: "test query" } },
 };
 
 function merge(base: Record<string, unknown>, over: Record<string, unknown>) {
@@ -77,14 +80,14 @@ function withPath(input: unknown, path: string, sample: unknown): unknown {
 describe("tool-call eval cases", () => {
   const mock = generateMockData();
 
-  it("has 29 cases with unique ids, in the agreed mix of areas and languages", () => {
+  it("has 33 cases with unique ids, in the agreed mix of areas and languages", () => {
     expect(mock.outlets.map((o) => o.name)).toContain(EVAL_OUTLET);
-    expect(toolCallCases).toHaveLength(29);
-    expect(new Set(toolCallCases.map((c) => c.id)).size).toBe(29);
+    expect(toolCallCases).toHaveLength(33);
+    expect(new Set(toolCallCases.map((c) => c.id)).size).toBe(33);
     const areas: Record<string, number> = {};
     for (const c of toolCallCases) areas[c.metadata.area] = (areas[c.metadata.area] ?? 0) + 1;
     expect(areas).toEqual(AREAS);
-    expect(toolCallCases.filter((c) => c.metadata.language === "id")).toHaveLength(18);
+    expect(toolCallCases.filter((c) => c.metadata.language === "id")).toHaveLength(20);
     for (const c of toolCallCases) {
       expect(["staff", "manager", "owner"]).toContain(c.input.role);
       // Only the saved-entry corrections run later, each on the day of its own entry.
@@ -121,18 +124,13 @@ describe("tool-call eval cases", () => {
   });
 
   it("expects only tools the Copilot is offered, or no tool", () => {
-    const offered = new Set<string>([
-      ...COPILOT_TOOL_ALLOWLIST,
-      PROPOSE_TOOL_NAME,
-      CHART_TOOL_NAME,
-    ]);
     for (const c of toolCallCases) {
       if (c.expected.tool === null) {
         expect(c.metadata.area, c.id).toBe("no_tool");
         expect(c.expected.args, c.id).toBeUndefined();
         expect(c.expected.absent, c.id).toBeUndefined();
       } else {
-        expect(offered.has(c.expected.tool), c.id).toBe(true);
+        expect(OFFERED_TOOLS.has(c.expected.tool), c.id).toBe(true);
       }
     }
   });

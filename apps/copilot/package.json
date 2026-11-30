@@ -16,6 +16,7 @@
     "@resvg/resvg-js": "2.6.2",
     "@sisaku/agents": "workspace:*",
     "@sisaku/db": "workspace:*",
+    "@sisaku/rag": "workspace:*",
     "drizzle-orm": "^0.45.2",
     "vega": "6.4.0",
     "vega-lite": "6.5.0",
