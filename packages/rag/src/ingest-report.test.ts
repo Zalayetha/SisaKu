@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ingestReport } from "./index";
+import { chunkMarkdownBySection, ingestReport, ingestStaticCorpora } from "./index";
 import { createDeletableStore } from "./testing/deletable-store";
 import { createFakeEmbeddingModel } from "./testing/fake-embedder";
 
@@ -121,5 +121,68 @@ describe("ingestReport", () => {
         markdown: "## Summary\nText",
       }),
     ).rejects.toThrow(/reportId/);
+  });
+});
+
+describe("ingestStaticCorpora", () => {
+  it("prunes stale sections in committed static weekly reports without wiping dynamic ingestReport entries", async () => {
+    const store = createDeletableStore();
+    const embeddingModel = createFakeEmbeddingModel();
+
+    // Initial static ingest (shared recipe + committed static weekly report with 2 sections)
+    await ingestStaticCorpora({
+      store,
+      embeddingModel,
+      chunks: [
+        ...chunkMarkdownBySection({
+          markdown: "## Portion\n0.200 kg\n\n## Old Recipe Note\nStale.",
+          corpus: "recipes",
+          sourceRef: "nasi-putih.md",
+        }),
+        ...chunkMarkdownBySection({
+          markdown: "## Summary\nWeek 8.\n\n## Removed Static Section\nStale report detail.",
+          corpus: "weekly_reports",
+          sourceRef: "2026-w08.md",
+          outletId: "outlet-rina",
+        }),
+      ],
+    });
+
+    // Runtime nightly pipeline indexes a new weekly report via ingestReport
+    await ingestReport({
+      store,
+      embeddingModel,
+      outletId: "outlet-rina",
+      reportId: "2026-w11",
+      markdown: "## Summary\nDynamically generated week 11 report.",
+    });
+
+    // Re-running static ingest after editing committed files prunes both stale static sections
+    // while keeping the dynamically generated 2026-w11 report intact
+    const rerun = await ingestStaticCorpora({
+      store,
+      embeddingModel,
+      chunks: [
+        ...chunkMarkdownBySection({
+          markdown: "## Portion\n0.200 kg updated.",
+          corpus: "recipes",
+          sourceRef: "nasi-putih.md",
+        }),
+        ...chunkMarkdownBySection({
+          markdown: "## Summary\nWeek 8 updated.",
+          corpus: "weekly_reports",
+          sourceRef: "2026-w08.md",
+          outletId: "outlet-rina",
+        }),
+      ],
+    });
+
+    expect(rerun).toEqual({ upsertedCount: 2, deletedCount: 2 });
+    const page = await store.inspect!({ limit: 20 });
+    expect(page.items.map((i) => i.id).sort()).toEqual([
+      "recipes:nasi-putih.md#portion",
+      "weekly_reports:outlet-rina:2026-w08.md#summary",
+      "weekly_reports:outlet-rina:2026-w11.md#summary",
+    ]);
   });
 });

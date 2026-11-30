@@ -1,7 +1,26 @@
+import pg from "pg";
 import { createEmbeddingModel } from "../config";
-import { loadAllCorpusChunks } from "../corpora";
-import { ingestChunks } from "../ingest";
+import { buildOutletIdsBySlug, loadAllCorpusChunks } from "../corpora";
+import { ingestStaticCorpora } from "../ingest-report";
 import { createQdrantKnowledgeStore, resolveQdrantUrl } from "../store";
+
+async function loadOutletIdsFromDatabase(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<Record<string, string>> {
+  const databaseUrl = env.DATABASE_URL?.trim();
+  if (!databaseUrl) {
+    throw new Error("DATABASE_URL is not set (required to resolve outlet_id for weekly_reports)");
+  }
+
+  const client = new pg.Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    const result = await client.query<{ id: string; name: string }>("SELECT id, name FROM outlets");
+    return buildOutletIdsBySlug(result.rows);
+  } finally {
+    await client.end();
+  }
+}
 
 async function main() {
   const qdrantUrl = resolveQdrantUrl(process.env);
@@ -9,28 +28,15 @@ async function main() {
   const handle = createQdrantKnowledgeStore({ qdrantUrl });
 
   try {
-    // Fail fast if Qdrant is unreachable before spending embedding API calls.
+    // Fail fast if Qdrant or Postgres is unreachable before spending embedding API calls.
     await handle.ensure();
-    const chunks = await loadAllCorpusChunks();
-    const sharedChunks = chunks.filter((chunk) => chunk.corpus !== "weekly_reports");
-    const reportChunks = chunks.filter((chunk) => chunk.corpus === "weekly_reports");
-
-    // Prune stale points for static shared corpora, but do not wipe dynamically
-    // generated weekly reports indexed incrementally via `ingestReport`.
-    const sharedResult = await ingestChunks({
+    const outletIdsBySlug = await loadOutletIdsFromDatabase(process.env);
+    const chunks = await loadAllCorpusChunks(outletIdsBySlug);
+    const { upsertedCount, deletedCount } = await ingestStaticCorpora({
       store: handle.store,
       embeddingModel,
-      chunks: sharedChunks,
-      prune: true,
+      chunks,
     });
-    const reportResult = await ingestChunks({
-      store: handle.store,
-      embeddingModel,
-      chunks: reportChunks,
-      prune: false,
-    });
-    const upsertedCount = sharedResult.upsertedCount + reportResult.upsertedCount;
-    const deletedCount = sharedResult.deletedCount + reportResult.deletedCount;
     console.log(
       `Ingested ${upsertedCount} knowledge chunks (pruned ${deletedCount} stale) into Qdrant (${qdrantUrl}).`,
     );

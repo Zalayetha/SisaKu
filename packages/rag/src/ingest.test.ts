@@ -2,11 +2,11 @@ import { InMemoryVectorStore } from "@anvia/core/vector-store";
 import { describe, expect, it } from "vitest";
 import { chunkMarkdownBySection } from "./chunking";
 import {
+  buildOutletIdsBySlug,
   loadAllCorpusChunks,
   loadDonationRulesChunks,
   loadRecipesChunks,
   loadWeeklyReportsChunks,
-  resolveMockOutletIdsBySlug,
 } from "./corpora";
 import { ingestChunks } from "./ingest";
 import { createQdrantKnowledgeStore, resolveQdrantUrl } from "./store";
@@ -156,7 +156,11 @@ describe("ingestChunks", () => {
     expect(page.items.every((item) => item.metadata?.is_shared === true)).toBe(true);
     expect(page.items.every((item) => item.metadata?.outlet_id === undefined)).toBe(true);
 
-    const allChunks = await loadAllCorpusChunks();
+    const outletIds = buildOutletIdsBySlug([
+      { id: "outlet-rina", name: "Warung Rina" },
+      { id: "outlet-minang", name: "Rumah Makan Sari Minang" },
+    ]);
+    const allChunks = await loadAllCorpusChunks(outletIds);
     const corpora = new Set(allChunks.map((c) => c.corpus));
     expect(corpora.has("emission_factors")).toBe(true);
     expect(corpora.has("donation_rules")).toBe(true);
@@ -193,15 +197,17 @@ describe("ingestChunks", () => {
   });
 
   it("loads 2-4 outlet-scoped weekly reports per mock outlet with resolved outlet_id and wires all 4 corpora", async () => {
-    const outletIds = resolveMockOutletIdsBySlug();
+    const outletIds = buildOutletIdsBySlug([
+      { id: "outlet-rina", name: "Warung Rina" },
+      { id: "outlet-minang", name: "Rumah Makan Sari Minang" },
+    ]);
     const rinaId = outletIds["warung-rina"];
     const minangId = outletIds["rumah-makan-sari-minang"];
-    expect(rinaId).toBeTruthy();
-    expect(minangId).toBeTruthy();
-    expect(rinaId).not.toBe(minangId);
+    expect(rinaId).toBe("outlet-rina");
+    expect(minangId).toBe("outlet-minang");
 
-    const first = await loadWeeklyReportsChunks();
-    const second = await loadWeeklyReportsChunks();
+    const first = await loadWeeklyReportsChunks(outletIds);
+    const second = await loadWeeklyReportsChunks(outletIds);
     expect(first).toEqual(second);
 
     expect(first.every((c) => c.corpus === "weekly_reports")).toBe(true);
@@ -235,7 +241,7 @@ describe("ingestChunks", () => {
     expect(minangText).not.toContain("Gado-gado");
 
     // All four corpora wired into loadAllCorpusChunks and idempotent on re-ingest
-    const allChunks = await loadAllCorpusChunks();
+    const allChunks = await loadAllCorpusChunks(outletIds);
     const corpora = new Set(allChunks.map((c) => c.corpus));
     expect(corpora).toEqual(
       new Set(["emission_factors", "donation_rules", "recipes", "weekly_reports"]),

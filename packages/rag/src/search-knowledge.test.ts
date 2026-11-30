@@ -2,11 +2,11 @@ import { InMemoryVectorStore } from "@anvia/core/vector-store";
 import { describe, expect, it, vi } from "vitest";
 import { chunkMarkdownBySection } from "./chunking";
 import {
+  buildOutletIdsBySlug,
   loadDonationRulesChunks,
   loadEmissionFactorsChunks,
   loadRecipesChunks,
   loadWeeklyReportsChunks,
-  resolveMockOutletIdsBySlug,
 } from "./corpora";
 import { ingestChunks } from "./ingest";
 import { ingestReport } from "./ingest-report";
@@ -204,13 +204,16 @@ describe("createSearchKnowledgeTool", () => {
   it("retrieves top-5 authored recipes and weekly reports and enforces strict bidirectional outlet isolation", async () => {
     const store = makeStore();
     const embeddingModel = createFakeEmbeddingModel();
-    const outletIds = resolveMockOutletIdsBySlug();
+    const outletIds = buildOutletIdsBySlug([
+      { id: "outlet-rina", name: "Warung Rina" },
+      { id: "outlet-minang", name: "Rumah Makan Sari Minang" },
+    ]);
     const rinaId = outletIds["warung-rina"]!;
     const minangId = outletIds["rumah-makan-sari-minang"]!;
 
     const [recipeChunks, reportChunks] = await Promise.all([
       loadRecipesChunks(),
-      loadWeeklyReportsChunks(),
+      loadWeeklyReportsChunks(outletIds),
     ]);
     await ingestChunks({ store, embeddingModel, chunks: [...recipeChunks, ...reportChunks] });
 
@@ -369,13 +372,16 @@ describe.skipIf(!process.env.QDRANT_URL)("Qdrant integration", () => {
   it("ingests recipes, weekly_reports, and ingestReport into Qdrant with strict outlet isolation", async () => {
     await withTempQdrantCollection("knowledge_test_recipes_reports", async (store) => {
       const embeddingModel = createFakeEmbeddingModel();
-      const outletIds = resolveMockOutletIdsBySlug();
+      const outletIds = buildOutletIdsBySlug([
+        { id: "outlet-rina", name: "Warung Rina" },
+        { id: "outlet-minang", name: "Rumah Makan Sari Minang" },
+      ]);
       const rinaId = outletIds["warung-rina"]!;
       const minangId = outletIds["rumah-makan-sari-minang"]!;
 
       const [recipeChunks, reportChunks] = await Promise.all([
         loadRecipesChunks(),
-        loadWeeklyReportsChunks(),
+        loadWeeklyReportsChunks(outletIds),
       ]);
       await ingestChunks({ store, embeddingModel, chunks: [...recipeChunks, ...reportChunks] });
       await ingestReport({

@@ -14,10 +14,11 @@
     "@anvia/openai": "1.3.8",
     "@anvia/qdrant": "1.2.1",
     "@llamaindex/llama-cloud": "2.19.0",
-    "@sisaku/mock-data": "workspace:*",
+    "pg": "^8.13.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@types/pg": "^8.11.0",
     "tsx": "^4.19.0"
   },
   "exports": {

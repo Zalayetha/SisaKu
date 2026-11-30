@@ -2,6 +2,7 @@ import type { EmbeddingModel } from "@anvia/core/embeddings";
 import { vectorFilter } from "@anvia/core/vector-store";
 import { chunkMarkdownBySection, makeChunkIdPrefix } from "./chunking";
 import { ingestChunks, type DeletableKnowledgeStore, type IngestChunksResult } from "./ingest";
+import type { KnowledgeChunk } from "./types";
 
 const INSPECT_PAGE_SIZE = 100;
 
@@ -17,6 +18,13 @@ export type IngestReportOptions = {
   readonly batchSize?: number;
 };
 
+export type IngestStaticCorporaOptions = {
+  readonly store: DeletableKnowledgeStore;
+  readonly embeddingModel: EmbeddingModel;
+  readonly chunks: readonly KnowledgeChunk[];
+  readonly batchSize?: number;
+};
+
 function normalizeReportSourceRef(reportId: string): string {
   const trimmed = reportId.trim();
   if (!trimmed) {
@@ -25,7 +33,11 @@ function normalizeReportSourceRef(reportId: string): string {
   return trimmed.endsWith(".md") ? trimmed : `${trimmed}.md`;
 }
 
-async function pruneStaleReportChunks(
+/**
+ * Prunes stale sections belonging only to a single `(outletId, sourceRef)` report prefix,
+ * leaving other weeks for the same outlet and other outlets untouched.
+ */
+export async function pruneStaleReportChunks(
   store: DeletableKnowledgeStore,
   outletId: string,
   sourceRef: string,
@@ -97,4 +109,67 @@ export async function ingestReport(options: IngestReportOptions): Promise<Ingest
   const keepIds = new Set(chunks.map((chunk) => chunk.id));
   const deletedCount = await pruneStaleReportChunks(options.store, outletId, sourceRef, keepIds);
   return { upsertedCount, deletedCount };
+}
+
+/**
+ * Ingests all committed static corpora idempotently:
+ * - Static shared corpora (`emission_factors`, `donation_rules`, `recipes`) are pruned at
+ *   corpus scope so removed or renamed sections/files leave no orphans.
+ * - Committed `weekly_reports` are pruned per `(outlet_id, reportFile)` prefix so edited
+ *   static reports remove stale sections while dynamically generated reports indexed via
+ *   `ingestReport` remain intact.
+ */
+export async function ingestStaticCorpora(
+  options: IngestStaticCorporaOptions,
+): Promise<IngestChunksResult> {
+  const sharedChunks = options.chunks.filter((chunk) => chunk.corpus !== "weekly_reports");
+  const reportChunks = options.chunks.filter((chunk) => chunk.corpus === "weekly_reports");
+
+  const sharedResult = await ingestChunks({
+    store: options.store,
+    embeddingModel: options.embeddingModel,
+    chunks: sharedChunks,
+    ...(options.batchSize !== undefined ? { batchSize: options.batchSize } : {}),
+    prune: true,
+  });
+
+  const reportResult = await ingestChunks({
+    store: options.store,
+    embeddingModel: options.embeddingModel,
+    chunks: reportChunks,
+    ...(options.batchSize !== undefined ? { batchSize: options.batchSize } : {}),
+    prune: false,
+  });
+
+  const reportGroups = new Map<
+    string,
+    { outletId: string; sourceRef: string; keepIds: Set<string> }
+  >();
+  for (const chunk of reportChunks) {
+    if (!chunk.outlet_id) continue;
+    const sourceRef = chunk.source_ref.split("#")[0] ?? chunk.source_ref;
+    const key = `${chunk.outlet_id}\0${sourceRef}`;
+    const group = reportGroups.get(key) ?? {
+      outletId: chunk.outlet_id,
+      sourceRef,
+      keepIds: new Set<string>(),
+    };
+    group.keepIds.add(chunk.id);
+    reportGroups.set(key, group);
+  }
+
+  let reportDeletedCount = 0;
+  for (const group of reportGroups.values()) {
+    reportDeletedCount += await pruneStaleReportChunks(
+      options.store,
+      group.outletId,
+      group.sourceRef,
+      group.keepIds,
+    );
+  }
+
+  return {
+    upsertedCount: sharedResult.upsertedCount + reportResult.upsertedCount,
+    deletedCount: sharedResult.deletedCount + reportDeletedCount,
+  };
 }

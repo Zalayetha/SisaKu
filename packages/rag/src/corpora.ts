@@ -1,19 +1,18 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { generateMockData } from "@sisaku/mock-data";
 import { chunkMarkdownBySection, chunkPages, slugify } from "./chunking";
 import type { Corpus, KnowledgeChunk, OcrPage } from "./types";
 
 const DEFAULT_CORPORA_DIR = fileURLToPath(new URL("../corpora", import.meta.url));
 
 /**
- * Resolves deterministic mock outlet IDs keyed by outlet directory slug
- * (e.g. `warung-rina`, `rumah-makan-sari-minang`) from `@sisaku/mock-data`,
- * avoiding hardcoded UUIDs.
+ * Builds an outlet-slug -> outlet-id map (e.g. `warung-rina` -> UUID) from
+ * outlet rows loaded by the caller (e.g. from Postgres `outlets`).
  */
-export function resolveMockOutletIdsBySlug(): Record<string, string> {
-  const { outlets } = generateMockData({ days: 1 });
+export function buildOutletIdsBySlug(
+  outlets: ReadonlyArray<{ readonly id: string; readonly name: string }>,
+): Record<string, string> {
   const map: Record<string, string> = {};
   for (const outlet of outlets) {
     map[slugify(outlet.name)] = outlet.id;
@@ -88,12 +87,11 @@ export async function loadRecipesChunks(
 
 /**
  * Loads and chunks the authored `weekly_reports` Markdown corpus from disk,
- * attaching each outlet's resolved `outlet_id` from `outletIdsBySlug`
- * (defaults to deterministic mock outlet IDs from `@sisaku/mock-data`).
+ * attaching each outlet's resolved `outlet_id` from `outletIdsBySlug`.
  */
 export async function loadWeeklyReportsChunks(
+  outletIdsBySlug: Readonly<Record<string, string>>,
   corporaDir: string = DEFAULT_CORPORA_DIR,
-  outletIdsBySlug: Readonly<Record<string, string>> = resolveMockOutletIdsBySlug(),
 ): Promise<KnowledgeChunk[]> {
   const dir = path.join(corporaDir, "weekly_reports");
   const dirents = await readdir(dir, { withFileTypes: true });
@@ -117,14 +115,14 @@ export async function loadWeeklyReportsChunks(
  * Loads all committed RAG corpora ready for ingestion into Qdrant.
  */
 export async function loadAllCorpusChunks(
+  outletIdsBySlug: Readonly<Record<string, string>>,
   corporaDir: string = DEFAULT_CORPORA_DIR,
-  outletIdsBySlug?: Readonly<Record<string, string>>,
 ): Promise<KnowledgeChunk[]> {
   const [emissionFactors, donationRules, recipes, weeklyReports] = await Promise.all([
     loadEmissionFactorsChunks(corporaDir),
     loadDonationRulesChunks(corporaDir),
     loadRecipesChunks(corporaDir),
-    loadWeeklyReportsChunks(corporaDir, outletIdsBySlug),
+    loadWeeklyReportsChunks(outletIdsBySlug, corporaDir),
   ]);
   return [...emissionFactors, ...donationRules, ...recipes, ...weeklyReports];
 }
