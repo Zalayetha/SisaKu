@@ -1,12 +1,8 @@
 import type { EmbeddingModel } from "@anvia/core/embeddings";
 import { QdrantVectorClient, type QdrantClientLike, type QdrantVectorStore } from "@anvia/qdrant";
 import { createEmbeddingModel } from "./config";
-import {
-  EMBEDDING_DIMENSIONS,
-  KNOWLEDGE_COLLECTION,
-  type KnowledgeMetadata,
-  type KnowledgeStore,
-} from "./types";
+import type { DeletableKnowledgeStore } from "./ingest";
+import { EMBEDDING_DIMENSIONS, KNOWLEDGE_COLLECTION, type KnowledgeMetadata } from "./types";
 
 type QdrantNativeIndexClient = QdrantClientLike & {
   createPayloadIndex?: (
@@ -75,7 +71,7 @@ export function createQdrantKnowledgeStore(options: {
 }
 
 export type OptionalKnowledgeHandle = {
-  readonly store: Pick<KnowledgeStore, "search">;
+  readonly store: DeletableKnowledgeStore;
   readonly embeddingModel: EmbeddingModel;
   readonly log: (message: string, error?: unknown) => void;
   close(): Promise<void>;
