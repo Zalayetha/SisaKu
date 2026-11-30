@@ -62,6 +62,9 @@ export const pipelineJobStatus = pgEnum("pipeline_job_status", [
   "degraded",
   "failed",
 ]);
+export const REPORT_KINDS = ["daily_brief", "weekly_report"] as const;
+export type ReportKind = (typeof REPORT_KINDS)[number];
+export const reportKind = pgEnum("report_kind", REPORT_KINDS);
 
 /** `agent_runs.agent` of a pipeline run. */
 export const NIGHTLY_PIPELINE_AGENT = "nightly-pipeline";
@@ -281,3 +284,31 @@ export const emissionFactors = pgTable("emission_factors", {
   landfillKgCo2ePerKg: doublePrecision("landfill_kg_co2e_per_kg").notNull(),
   source: text("source").notNull(),
 });
+
+/** Verified daily briefs and weekly owner reports written by the Report step (ADR 0022). */
+export const reports = pgTable(
+  "reports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => agentRuns.id),
+    outletId: uuid("outlet_id")
+      .notNull()
+      .references(() => outlets.id),
+    kind: reportKind("kind").notNull(),
+    businessDate: date("business_date").notNull(),
+    periodStart: date("period_start").notNull(),
+    periodEnd: date("period_end").notNull(),
+    bodyMarkdown: text("body_markdown").notNull(),
+    bodyText: text("body_text").notNull(),
+    structuredData: jsonb("structured_data").notNull(),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    ragIngestedAt: timestamp("rag_ingested_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("reports_run_id_kind_unique").on(t.runId, t.kind),
+    index("reports_outlet_kind_date_idx").on(t.outletId, t.kind, t.businessDate),
+  ],
+);

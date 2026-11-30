@@ -5,6 +5,7 @@ import {
   pipelineJobs,
   PIPELINE_STEPS,
   recommendations,
+  reports,
 } from "@sisaku/db";
 import type { PipelineStep } from "@sisaku/db";
 import { eq } from "drizzle-orm";
@@ -39,6 +40,7 @@ export async function expectStatus(
 }
 
 export async function deleteRuns(db: Db) {
+  await db.delete(reports);
   await db.delete(recommendations);
   await db.delete(forecasts);
   await db.delete(pipelineJobResults);

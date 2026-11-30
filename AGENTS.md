@@ -100,6 +100,7 @@ Supporting context, ideas, assumptions, and open questions.
 - [0019: Forecast step baseline and LLM adjustment](decision/0019-forecast-step-baseline-and-llm-adjustment.md)
 - [0020: Recommend step and approval gate](decision/0020-recommend-step-and-approval-gate.md)
 - [0021: RAG knowledge store and search_knowledge tool](decision/0021-rag-knowledge-store-and-search-tool.md)
+- [0022: Report step, deterministic verification, and Telegram delivery](decision/0022-report-step-verification-and-telegram-delivery.md)
 
 ### Product
 
