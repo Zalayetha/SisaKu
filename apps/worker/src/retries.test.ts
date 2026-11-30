@@ -102,6 +102,14 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("pipeline retries", { timeout: 20_0
       output: z.object({ stub: z.literal(true) }),
       run: async () => ({ stub: true }),
     };
+    const stubReport: StepDefinition = {
+      name: "report",
+      output: z.object({ stub: z.literal(true) }),
+      run: async () => ({ stub: true }),
+    };
+    const hasUpstreamOverride = Boolean(
+      overrides.ingest || overrides.analyze || overrides.forecast || overrides.recommend,
+    );
     const worker = createPipelineWorker({
       db,
       servers: mcp.servers,
@@ -109,6 +117,7 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("pipeline retries", { timeout: 20_0
       steps: {
         ...TEST_STEPS,
         ...(overrides.forecast && !overrides.recommend ? { recommend: stubRecommend } : {}),
+        ...(hasUpstreamOverride && !overrides.report ? { report: stubReport } : {}),
         ...overrides,
       },
       log: () => undefined,

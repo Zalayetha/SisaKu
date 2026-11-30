@@ -123,7 +123,14 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("nightly pipeline", () => {
         1,
         expect.objectContaining({ target_date: "2026-03-02", total_items: 2 }),
       ],
-      ["report", "succeeded", 1, { stub: true }],
+      [
+        "report",
+        "succeeded",
+        1,
+        expect.objectContaining({
+          reports: [expect.objectContaining({ kind: "daily_brief", business_date: DATE })],
+        }),
+      ],
     ]);
     for (const job of jobs) {
       expect(job.startedAt).toBeInstanceOf(Date);

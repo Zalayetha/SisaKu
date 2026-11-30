@@ -147,11 +147,24 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("pipeline traces", { timeout: 15_00
     steps: StepDefinition[] = [],
     extra: Partial<PipelineWorkerDeps> = {},
   ) {
+    const overrides = Object.fromEntries(steps.map((s) => [s.name, s]));
+    const stubReport: StepDefinition = {
+      name: "report",
+      output: z.object({ stub: z.literal(true) }),
+      run: async () => ({ stub: true }),
+    };
+    const hasUpstreamOverride = Boolean(
+      overrides.ingest || overrides.analyze || overrides.forecast || overrides.recommend,
+    );
     const worker = createPipelineWorker({
       db,
       servers: mcp.servers,
       redis: redis.redis,
-      steps: { ...TEST_STEPS, ...Object.fromEntries(steps.map((s) => [s.name, s])) },
+      steps: {
+        ...TEST_STEPS,
+        ...(hasUpstreamOverride && !overrides.report ? { report: stubReport } : {}),
+        ...overrides,
+      },
       log: () => undefined,
       ...(lens ? { lens } : {}),
       ...extra,
