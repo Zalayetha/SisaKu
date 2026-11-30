@@ -428,6 +428,12 @@ export async function verifyReportNumbers({
         `recommendation(${rec.recommendation_id}).prep_qty mismatch: report=${rec.prep_qty}, db=${dbRec.prepQty}`,
       );
     }
+    if (rec.status !== dbRec.status) {
+      recordMismatch(
+        "recommendations.status",
+        `recommendation(${rec.recommendation_id}).status mismatch: report=${rec.status}, db=${dbRec.status}`,
+      );
+    }
     if (rec.confidence !== null && dbRec.confidence !== null) {
       if (!closeEnough(rec.confidence, dbRec.confidence, 0.01)) {
         recordMismatch(

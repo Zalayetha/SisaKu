@@ -12,10 +12,10 @@ import {
 } from "@sisaku/db";
 import type { ComputeCo2eInput, ComputeCo2eOutput } from "@sisaku/impact-mcp";
 import type { QueryWasteInput, QueryWasteOutput } from "@sisaku/kitchen-mcp";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import * as z from "zod";
 import type { AnalyzeOutput } from "./analyze";
-import type { ForecastOutput } from "./forecast";
+import { FALLBACK_REASON, type ForecastOutput } from "./forecast";
 import type { IngestOutput } from "./ingest";
 import type { RecommendOutput } from "./recommend";
 import {
@@ -32,7 +32,7 @@ import type { StepDefinition } from "./steps";
 
 export { verifyReportNumbers, type DailyBriefData, type DailyBriefRecommendation };
 
-export const FORECAST_DEGRADED_NOTICE = "AI adjustment unavailable today";
+export const FORECAST_DEGRADED_NOTICE = FALLBACK_REASON;
 export const ANALYZE_DEGRADED_NOTICE = "Investigasi lonjakan AI tidak tersedia hari ini";
 const UNEXPLAINED_FALLBACK = "Belum dapat dijelaskan dari data yang tersedia.";
 
@@ -193,7 +193,8 @@ export function createReportStep(): StepDefinition<ReportOutput> {
           .from(recommendations)
           .innerJoin(forecasts, eq(forecasts.id, recommendations.forecastId))
           .innerJoin(menuItems, eq(menuItems.id, forecasts.itemId))
-          .where(eq(recommendations.runId, run.id)),
+          .where(eq(recommendations.runId, run.id))
+          .orderBy(asc(menuItems.name), asc(recommendations.id)),
         callMcpTool<QueryWasteOutput>(servers, "query_waste", {
           filters: { outlet_id: run.outletId, from: run.businessDate, to: run.businessDate },
           group_by: "none",

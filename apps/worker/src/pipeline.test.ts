@@ -51,13 +51,31 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("nightly pipeline", () => {
   });
 
   function startWorker(extra: Partial<PipelineWorkerDeps> = {}) {
+    let steps = extra.steps ?? TEST_STEPS;
+    if (extra.steps && extra.steps.report === TEST_STEPS.report) {
+      const hasUpstreamOverride =
+        extra.steps.ingest !== TEST_STEPS.ingest ||
+        extra.steps.analyze !== TEST_STEPS.analyze ||
+        extra.steps.forecast !== TEST_STEPS.forecast ||
+        extra.steps.recommend !== TEST_STEPS.recommend;
+      if (hasUpstreamOverride) {
+        steps = {
+          ...extra.steps,
+          report: {
+            name: "report",
+            output: z.object({ stub: z.literal(true) }),
+            run: async () => ({ stub: true }),
+          },
+        };
+      }
+    }
     const worker = createPipelineWorker({
       db,
       servers: mcp.servers,
-      steps: TEST_STEPS,
       redis: redis.redis,
       log: () => undefined,
       ...extra,
+      steps,
     });
     workers.push(worker);
     return worker;

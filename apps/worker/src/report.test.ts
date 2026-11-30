@@ -58,7 +58,12 @@ function makeFakeDb(state: FakeDbState): { db: Db; tx: Tx } {
       };
       const chain = {
         innerJoin: () => chain,
-        where: () => resolveRows(),
+        where: () => {
+          const result = resolveRows();
+          return Object.assign(result, {
+            orderBy: () => resolveRows(),
+          });
+        },
       };
       return chain;
     },
@@ -494,6 +499,9 @@ describe("createReportStep — daily brief", () => {
         structuredData: {
           ...validData,
           waste: { ...validData.waste, cost_idr: 500000, co2e_kg_estimate: 99.99 },
+          recommendations: validData.recommendations.map((r) =>
+            r.recommendation_id === REC_NASI_ID ? { ...r, status: "approved" as const } : r,
+          ),
         },
       },
       db: context.db,
@@ -506,6 +514,7 @@ describe("createReportStep — daily brief", () => {
     expect(
       tamperedDataResult.mismatches.some((m) => m.includes("waste.co2e_kg_estimate mismatch")),
     ).toBe(true);
+    expect(tamperedDataResult.mismatchFields).toContain("recommendations.status");
   });
 
   it("throws a safe error without business names or numbers and does not persist when live MCP re-query disagrees", async () => {
