@@ -20,7 +20,7 @@ export type ChunkPagesOptions = {
   readonly outletId?: string;
 };
 
-function slugify(heading: string): string {
+export function slugify(heading: string): string {
   const slug = heading
     .normalize("NFKD")
     .toLowerCase()
@@ -29,10 +29,12 @@ function slugify(heading: string): string {
   return slug || "section";
 }
 
+export function makeChunkIdPrefix(corpus: Corpus, sourceRef: string, outletId?: string): string {
+  return outletId ? `${corpus}:${outletId}:${sourceRef}#` : `${corpus}:${sourceRef}#`;
+}
+
 function makeChunkId(corpus: Corpus, sourceRef: string, sectionSlug: string, outletId?: string) {
-  return outletId
-    ? `${corpus}:${outletId}:${sourceRef}#${sectionSlug}`
-    : `${corpus}:${sourceRef}#${sectionSlug}`;
+  return `${makeChunkIdPrefix(corpus, sourceRef, outletId)}${sectionSlug}`;
 }
 
 /**

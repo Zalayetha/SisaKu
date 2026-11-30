@@ -12,12 +12,25 @@ async function main() {
     // Fail fast if Qdrant is unreachable before spending embedding API calls.
     await handle.ensure();
     const chunks = await loadAllCorpusChunks();
-    const { upsertedCount, deletedCount } = await ingestChunks({
+    const sharedChunks = chunks.filter((chunk) => chunk.corpus !== "weekly_reports");
+    const reportChunks = chunks.filter((chunk) => chunk.corpus === "weekly_reports");
+
+    // Prune stale points for static shared corpora, but do not wipe dynamically
+    // generated weekly reports indexed incrementally via `ingestReport`.
+    const sharedResult = await ingestChunks({
       store: handle.store,
       embeddingModel,
-      chunks,
+      chunks: sharedChunks,
       prune: true,
     });
+    const reportResult = await ingestChunks({
+      store: handle.store,
+      embeddingModel,
+      chunks: reportChunks,
+      prune: false,
+    });
+    const upsertedCount = sharedResult.upsertedCount + reportResult.upsertedCount;
+    const deletedCount = sharedResult.deletedCount + reportResult.deletedCount;
     console.log(
       `Ingested ${upsertedCount} knowledge chunks (pruned ${deletedCount} stale) into Qdrant (${qdrantUrl}).`,
     );
