@@ -143,18 +143,19 @@ export async function recordAttemptError(
  * that already has its result, or a run that already ended, keeps its status. With `attempt`, only
  * if no other one has started since, as a retry by hand does.
  *
- * Returns `true` when `agent_runs` transitioned from `running` to `failed`.
+ * Returns the `finishedAt` timestamp written when `agent_runs` transitioned from `running` to
+ * `failed`, or `undefined` when nothing changed.
  */
 export async function recordFailure(
   db: Db,
   { runId, step }: PipelineJobData,
   message: string,
   attempt?: Attempt,
-): Promise<boolean> {
+): Promise<Date | undefined> {
   const finishedAt = new Date();
   return db.transaction(async (tx) => {
     const job = await lockStep(tx, { runId, step });
-    if (attempt && !isCurrent(job, attempt)) return false;
+    if (attempt && !isCurrent(job, attempt)) return undefined;
     await tx
       .update(pipelineJobs)
       .set({ status: "failed", error: message, finishedAt })
@@ -170,6 +171,6 @@ export async function recordFailure(
       .set({ status: "failed", error: `${step}: ${message}`, finishedAt })
       .where(and(eq(agentRuns.id, runId), eq(agentRuns.status, "running")))
       .returning({ id: agentRuns.id });
-    return updatedRun.length > 0;
+    return updatedRun.length > 0 ? finishedAt : undefined;
   });
 }

@@ -11,8 +11,10 @@ import {
   createReportDeliveryQueue,
   createReportDeliveryWorker,
   defaultSteps,
+  FAILED_RUN_ALERT_JOB,
   failedRunAlertJobId,
   PermanentError,
+  PIPELINE_QUEUE,
   queueOptions,
   REPORT_DELIVERY_QUEUE,
   type TelegramMessage,
@@ -253,6 +255,7 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Report Telegram delivery (integrat
       delivery: deliveryQueue,
     });
     const inspectQueue = new Queue(REPORT_DELIVERY_QUEUE, queueOptions(redis.redis));
+    const pipelineQueue = new Queue(PIPELINE_QUEUE, queueOptions(redis.redis));
 
     try {
       const { runId } = await runs.startManual({ outlet: ids.outletA, date: "2026-07-20" });
@@ -261,7 +264,10 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Report Telegram delivery (integrat
         .poll(async () => (await readRun(db, runId)).run.status, { timeout: 10_000, interval: 50 })
         .toBe("failed");
 
-      const alertJobId = failedRunAlertJobId(runId);
+      const firstFinishedAt = (await readRun(db, runId)).run.finishedAt;
+      expect(firstFinishedAt).toBeInstanceOf(Date);
+
+      const alertJobId = failedRunAlertJobId(runId, firstFinishedAt!);
       await expect
         .poll(async () => inspectQueue.getJobState(alertJobId), { timeout: 10_000, interval: 50 })
         .toBe("completed");
@@ -271,7 +277,7 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Report Telegram delivery (integrat
 
       // Replaying recordFailure on an already-failed run must not report a second transition.
       const replayed = await recordFailure(db, { runId, step: "report" }, "duplicate");
-      expect(replayed).toBe(false);
+      expect(replayed).toBeUndefined();
 
       expect(delivered).toHaveLength(1);
       expect(delivered[0]?.to).toBe("tg-mgr-a");
@@ -282,7 +288,36 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Report Telegram delivery (integrat
       expect(text).not.toContain("supersecret");
       expect(text).not.toContain("postgres://");
       expect(text).not.toContain("/app/packages/db");
+
+      // Retrying the failed job by hand and having it fail again must deliver a second alert.
+      const failedReportJob = await pipelineQueue.getJob(`${runId}-report`);
+      expect(failedReportJob).toBeDefined();
+      await failedReportJob!.retry();
+
+      await expect
+        .poll(
+          async () => {
+            const current = (await readRun(db, runId)).run;
+            return current.status === "failed" &&
+              current.finishedAt &&
+              current.finishedAt.getTime() > firstFinishedAt!.getTime()
+              ? current.finishedAt
+              : null;
+          },
+          { timeout: 10_000, interval: 50 },
+        )
+        .not.toBeNull();
+
+      const secondFinishedAt = (await readRun(db, runId)).run.finishedAt!;
+      await expect
+        .poll(async () => inspectQueue.getJobState(failedRunAlertJobId(runId, secondFinishedAt)), {
+          timeout: 10_000,
+          interval: 50,
+        })
+        .toBe("completed");
+      expect(delivered).toHaveLength(2);
     } finally {
+      await pipelineQueue.close();
       await inspectQueue.close();
       await pipelineWorker.stop();
       await deliveryWorker.stop();
@@ -327,8 +362,20 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Report Telegram delivery (integrat
         .poll(async () => (await readRun(db, runId)).run.status, { timeout: 10_000, interval: 50 })
         .toBe("succeeded");
 
-      const alertJob = await inspectQueue.getJob(failedRunAlertJobId(runId));
-      expect(alertJob).toBeUndefined();
+      const allJobs = await inspectQueue.getJobs([
+        "completed",
+        "waiting",
+        "active",
+        "delayed",
+        "failed",
+      ]);
+      expect(
+        allJobs.some(
+          (job) =>
+            job.name === FAILED_RUN_ALERT_JOB &&
+            (job.data as { runId?: string } | undefined)?.runId === runId,
+        ),
+      ).toBe(false);
       expect(delivered.some((d) => d.message.text.includes("Pipeline Gagal"))).toBe(false);
     } finally {
       await inspectQueue.close();
@@ -374,8 +421,9 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Report Telegram delivery (integrat
         .poll(async () => (await readRun(db, runId)).run.status, { timeout: 10_000, interval: 50 })
         .toBe("failed");
 
+      const finishedAt = (await readRun(db, runId)).run.finishedAt!;
       await expect
-        .poll(async () => inspectQueue.getJobState(failedRunAlertJobId(runId)), {
+        .poll(async () => inspectQueue.getJobState(failedRunAlertJobId(runId, finishedAt)), {
           timeout: 10_000,
           interval: 50,
         })

@@ -19,9 +19,12 @@ export const failedRunAlertJobData = z.object({
 });
 export type FailedRunAlertJobData = z.infer<typeof failedRunAlertJobData>;
 
-/** Deterministic BullMQ job ID per run so a failed run never double-enqueues an alert. */
-export function failedRunAlertJobId(runId: string): string {
-  return `${FAILED_RUN_ALERT_JOB}--${runId}`;
+/**
+ * Deterministic BullMQ job ID per failure transition (`runId` + `failedAt`) so one transition
+ * never double-enqueues an alert while a repeat failure after manual retry gets its own alert.
+ */
+export function failedRunAlertJobId(runId: string, failedAt: Date): string {
+  return `${FAILED_RUN_ALERT_JOB}--${runId}--${failedAt.getTime()}`;
 }
 
 const STEP_LABELS: Record<PipelineStep, string> = {

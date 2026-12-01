@@ -55,7 +55,7 @@ export type EnqueueReportDeliveriesInput = {
 
 export type ReportDeliveryQueue = {
   enqueueForRun(input: EnqueueReportDeliveriesInput): Promise<void>;
-  enqueueFailedRunAlert(runId: string): Promise<void>;
+  enqueueFailedRunAlert(runId: string, failedAt: Date): Promise<void>;
   close(): Promise<void>;
 };
 
@@ -399,9 +399,9 @@ export function createReportDeliveryQueue(options: {
         ),
       );
     },
-    async enqueueFailedRunAlert(runId) {
+    async enqueueFailedRunAlert(runId, failedAt) {
       await queue.add(FAILED_RUN_ALERT_JOB, { runId } satisfies FailedRunAlertJobData, {
-        jobId: failedRunAlertJobId(runId),
+        jobId: failedRunAlertJobId(runId, failedAt),
         delay: 0,
       });
     },

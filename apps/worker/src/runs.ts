@@ -44,10 +44,10 @@ export function createPipelineRuns({
   const queue = createPipelineQueue(redis, retryDelayMs);
 
   async function recordRecoveredFailure(runId: string, step: PipelineStep, reason: string) {
-    const transitioned = await recordFailure(db, { runId, step }, reason);
-    if (transitioned && delivery) {
+    const failedAt = await recordFailure(db, { runId, step }, reason);
+    if (failedAt && delivery) {
       await delivery
-        .enqueueFailedRunAlert(runId)
+        .enqueueFailedRunAlert(runId, failedAt)
         .catch((failure: unknown) =>
           log(`Could not enqueue failed-run alert for run ${runId}`, failure),
         );

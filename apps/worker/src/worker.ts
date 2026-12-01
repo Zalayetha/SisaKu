@@ -328,10 +328,10 @@ export function createPipelineWorker(deps: PipelineWorkerDeps) {
     if (!job?.finishedOn || !data) return;
     const { runId, step } = data;
     const done = recordFailure(db, data, error.message, attempts.get(job))
-      .then(async (transitioned) => {
-        if (transitioned && deps.delivery) {
+      .then(async (failedAt) => {
+        if (failedAt && deps.delivery) {
           await deps.delivery
-            .enqueueFailedRunAlert(runId)
+            .enqueueFailedRunAlert(runId, failedAt)
             .catch((failure: unknown) =>
               log(`Could not enqueue failed-run alert for run ${runId}`, failure),
             );
