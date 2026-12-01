@@ -271,5 +271,13 @@ describe.skipIf(!testDbUrl)("Report faithfulness eval", () => {
     expect(reports.map((r) => `${r.case.id} ${r.metric.name}`).sort()).toEqual(
       SOME.flatMap((c) => [`${c.id} claims`, `${c.id} numbers`]).sort(),
     );
+    // Every score carries its explanation, passing ones too: Lens shows it as the comment.
+    const comment = (id: string, metric: string) => {
+      const outcome = reports.find((r) => r.case.id === id && r.metric.name === metric)!.outcome;
+      return outcome.outcome === "invalid" ? outcome.reason : outcome.comment;
+    };
+    expect(comment(SPIKE.id, "numbers")).toBe("1 number, all in its data");
+    expect(comment(REASON.id, "numbers")).toBe("no numbers to check");
+    expect(comment(SPIKE.id, "claims")).toMatch(/^1\/1 claims supported\n✓ Prepped \d+ portions\./);
   }, 120_000);
 });

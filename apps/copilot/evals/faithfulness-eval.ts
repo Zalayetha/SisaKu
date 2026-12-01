@@ -14,7 +14,7 @@ import { claimJudgeInfo, claimJudgeMetric, claimTally, type ClaimVerdict } from 
 import type { EvalEnvironment } from "./environment";
 import { faithfulnessCases, type FaithfulnessCase } from "./faithfulness-cases";
 import { capturingTrace } from "./lens";
-import { unmatchedNumbers } from "./report-numbers";
+import { numbersIn, unmatchedNumbers } from "./report-numbers";
 
 export const FAITHFULNESS_DATASET = "report-faithfulness";
 /** Every number in model-written report text must come from its data (#64). */
@@ -159,11 +159,18 @@ const numbersMetric = defineMetric<
   dataType: "NUMERIC",
   evaluate({ output }) {
     const unmatched = unmatchedNumbers(output.text, output.sources);
-    return unmatched.length === 0
-      ? EvalOutcome.pass(0)
-      : EvalOutcome.fail(unmatched.length, {
-          comment: `numbers not in its data: ${unmatched.join(", ")}`,
-        });
+    if (unmatched.length > 0) {
+      return EvalOutcome.fail(unmatched.length, {
+        comment: `numbers not in its data: ${unmatched.join(", ")}`,
+      });
+    }
+    // Lens and the terminal show the comment, so a pass says what was checked too.
+    const count = numbersIn(output.text).length;
+    const comment =
+      count === 0
+        ? "no numbers to check"
+        : `${count} number${count === 1 ? "" : "s"}, all in its data`;
+    return EvalOutcome.pass(0, { comment });
   },
 });
 

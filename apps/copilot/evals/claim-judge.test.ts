@@ -60,6 +60,15 @@ describe("claimJudgeMetric", () => {
 
     expect(outcome.outcome).toBe("fail");
     expect(claimTally(outcome.score as ClaimVerdict)).toEqual({ supported: 2, total: 3 });
+    // Lens and the terminal show a score's comment, so the judge's reasons go there.
+    expect(outcome.outcome !== "invalid" && outcome.comment).toBe(
+      [
+        "2/3 claims supported",
+        "✓ 12 of 30 prepped were sold: both in the data",
+        "✓ most was left over: 18 of 30 unsold",
+        "✗ it rained all day: no weather in the data",
+      ].join("\n"),
+    );
   });
 
   it("shows the judge its instructions, the text and every source", async () => {
@@ -76,5 +85,6 @@ describe("claimJudgeMetric", () => {
 
     expect(outcome.outcome).toBe("pass");
     expect(claimTally(outcome.score as ClaimVerdict)).toEqual({ supported: 0, total: 0 });
+    expect(outcome.outcome !== "invalid" && outcome.comment).toBe("no claims to check");
   });
 });

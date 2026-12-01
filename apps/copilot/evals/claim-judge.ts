@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { CompletionModel } from "@anvia/core";
-import { llmJudge } from "@anvia/core/evals";
+import { llmJudge, type EvalMetric } from "@anvia/core/evals";
 import * as z from "zod";
 
 /**
@@ -94,8 +94,8 @@ export function claimJudgeMetric<Input, Output>({
 }: {
   model: CompletionModel;
   select: (output: Output) => JudgedText;
-}) {
-  return llmJudge<Input, Output, ClaimVerdict, unknown, "claims">({
+}): EvalMetric<Input, Output, ClaimVerdict, unknown, "claims"> {
+  const judge = llmJudge<Input, Output, ClaimVerdict, unknown, "claims">({
     name: "claims",
     model,
     schema: claimVerdict,
@@ -103,4 +103,27 @@ export function claimJudgeMetric<Input, Output>({
     prompt: ({ output }) => claimJudgePrompt(select(output)),
     passes: allSupported,
   });
+  return {
+    ...judge,
+    // `llmJudge` writes no comment, and Lens and the terminal show a score's comment.
+    async evaluate(args) {
+      const outcome = await judge.evaluate(args);
+      if (outcome.outcome === "invalid" || !outcome.score) return outcome;
+      return { ...outcome, comment: explainVerdict(outcome.score) };
+    },
+  };
+}
+
+/** Longest comment Lens takes on a score. */
+const MAX_COMMENT_LENGTH = 2000;
+
+/** The verdict as text: the tally, then each claim with the judge's reason. */
+export function explainVerdict(verdict: ClaimVerdict): string {
+  if (verdict.claims.length === 0) return "no claims to check";
+  const { supported, total } = claimTally(verdict);
+  const text = [
+    `${supported}/${total} claims supported`,
+    ...verdict.claims.map((c) => `${c.supported ? "✓" : "✗"} ${c.claim}: ${c.reason}`),
+  ].join("\n");
+  return text.length <= MAX_COMMENT_LENGTH ? text : `${text.slice(0, MAX_COMMENT_LENGTH - 1)}…`;
 }
