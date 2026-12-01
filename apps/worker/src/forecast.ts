@@ -25,7 +25,7 @@ export const PREP_FALLBACK_DAYS = 14;
 /** `forecasts.model` when no LLM adjustment was applied. */
 export const BASELINE_MODEL = "baseline";
 /** `forecasts.reason` written when the Forecast step degrades to plain baselines (ADR 0019). */
-export const FALLBACK_REASON = "AI adjustment unavailable today";
+export const FALLBACK_REASON = "Penyesuaian AI tidak tersedia hari ini";
 /** Tomorrow's precipitation (mm) at or above which rain triggers LLM adjustment (ADR 0019). */
 export const RAIN_TRIGGER_MM = 5;
 /** Tomorrow's rain probability (%) at or above which rain triggers LLM adjustment (ADR 0019). */

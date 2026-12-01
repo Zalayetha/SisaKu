@@ -13,6 +13,7 @@ import {
   REPORT_KINDS,
   reports,
   type PipelineStep,
+  type WasteCause,
 } from "@sisaku/db";
 import type { ComputeCo2eInput, ComputeCo2eOutput } from "@sisaku/impact-mcp";
 import type { QueryWasteInput, QueryWasteOutput } from "@sisaku/kitchen-mcp";
@@ -93,6 +94,52 @@ export const FORECAST_DEGRADED_NOTICE = FALLBACK_REASON;
 export const ANALYZE_DEGRADED_NOTICE = "Investigasi lonjakan AI tidak tersedia hari ini";
 const UNEXPLAINED_FALLBACK = "Belum dapat dijelaskan dari data yang tersedia.";
 
+/** The Bahasa Indonesia rendering of impact-mcp's `ESTIMATE_NOTE`; the English one stays in structured data. */
+export const ESTIMATE_NOTE_ID =
+  "Estimasi dengan faktor default global (produksi: Our World in Data, TPA: IPCC), dihitung dari berat makanan matang. Bukan angka tersertifikasi.";
+
+/**
+ * A short label for the emission factor sources. Each factor's full source (one per food category,
+ * repeating the landfill method) stays in structured data; the brief names the datasets once.
+ * An unrecognised source is shown as written, so nothing is hidden.
+ */
+export function summarizeEmissionSources(sources: readonly string[]): string {
+  const labels = new Set<string>();
+  for (const source of sources) {
+    // Only the seeded factors' exact format is shortened (emission_factors.csv, ADR 0011).
+    const seeded =
+      source.includes("Our World in Data ghg-per-kg-poore (Poore & Nemecek 2018)") &&
+      source.includes("IPCC 2019 Refinement");
+    if (seeded) {
+      labels.add("Our World in Data (Poore & Nemecek 2018) untuk produksi");
+      labels.add("IPCC 2019 Refinement untuk emisi TPA");
+    } else {
+      labels.add(source);
+    }
+  }
+  return [...labels].join("; ");
+}
+
+/** Waste causes in Bahasa Indonesia, matching the Copilot's waste card (apps/copilot/src/waste/card.ts). */
+const CAUSE_LABELS_ID: Record<WasteCause, string> = {
+  over_prep: "Kelebihan masak",
+  spoilage: "Basi",
+  plate_waste: "Sisa piring",
+  prep_error: "Salah masak",
+  expired: "Kedaluwarsa",
+};
+
+/** A cause code as the reader sees it; a code with no label (such as "other") becomes "Lainnya". */
+export function causeLabel(cause: string): string {
+  return (CAUSE_LABELS_ID as Record<string, string>)[cause] ?? "Lainnya";
+}
+
+/** Renders a section's per-item reasons, printing a reason once when every item shares it. */
+function sharedReason(reasons: readonly string[]): string | undefined {
+  const distinct = new Set(reasons.map((r) => r.trim()));
+  return reasons.length > 1 && distinct.size === 1 ? [...distinct][0] : undefined;
+}
+
 export const reportSummary = z.object({
   report_id: z.uuid(),
   kind: z.enum(REPORT_KINDS),
@@ -155,7 +202,9 @@ function renderDailyBrief(data: DailyBriefData): { bodyText: string; bodyMarkdow
     `- Estimasi CO₂e: ${formatCo2e(data.waste.co2e_kg_estimate)} (estimasi)`,
   ];
   if (data.waste.emission_sources.length > 0) {
-    wasteLines.push(`- Sumber faktor emisi: ${data.waste.emission_sources.join("; ")}`);
+    wasteLines.push(
+      `- Sumber faktor emisi: ${summarizeEmissionSources(data.waste.emission_sources)}`,
+    );
   }
   if (data.waste.uncovered_categories.length > 0) {
     const uncoveredList = data.waste.uncovered_categories
@@ -163,7 +212,7 @@ function renderDailyBrief(data: DailyBriefData): { bodyText: string; bodyMarkdow
       .join(", ");
     wasteLines.push(`- Kategori tanpa faktor emisi (tidak termasuk CO₂e): ${uncoveredList}`);
   }
-  wasteLines.push(`- Catatan: ${data.waste.estimate_note}`);
+  wasteLines.push(`- Catatan: ${ESTIMATE_NOTE_ID}`);
   sections.push({ heading: "Ringkasan Waste Kemarin", lines: wasteLines });
 
   const spikeLines: string[] = [];
@@ -187,14 +236,16 @@ function renderDailyBrief(data: DailyBriefData): { bodyText: string; bodyMarkdow
   if (data.recommendations.length === 0) {
     recLines.push("- Belum ada rekomendasi prep untuk hari ini.");
   } else {
+    const commonReason = sharedReason(data.recommendations.map((r) => r.reason));
+    if (commonReason !== undefined) recLines.push(`Alasan (semua item): ${commonReason}`);
     for (const rec of data.recommendations) {
       const conf =
         rec.confidence !== null ? `, keyakinan ${formatConfidencePct(rec.confidence)}` : "";
       const approvalTag = rec.requires_approval ? " [perlu persetujuan]" : "";
       recLines.push(
         `- ${rec.item_name}: ${rec.prep_qty} porsi (biasa ${rec.usual_prep_qty} porsi, ${formatChangePct(rec.change_pct)}${conf})${approvalTag}`,
-        `  Alasan: ${rec.reason}`,
       );
+      if (commonReason === undefined) recLines.push(`  Alasan: ${rec.reason}`);
     }
     if (data.pending_approval_count > 0) {
       recLines.push(`Menunggu persetujuan: ${data.pending_approval_count} item (perubahan >30%).`);
@@ -236,7 +287,9 @@ function renderWeeklyReport(data: WeeklyReportData): { bodyText: string; bodyMar
     `- Estimasi CO₂e 7 hari: ${formatCo2e(data.waste.co2e_kg_estimate)} (estimasi)`,
   ];
   if (data.waste.emission_sources.length > 0) {
-    wasteLines.push(`- Sumber faktor emisi: ${data.waste.emission_sources.join("; ")}`);
+    wasteLines.push(
+      `- Sumber faktor emisi: ${summarizeEmissionSources(data.waste.emission_sources)}`,
+    );
   }
   if (data.waste.uncovered_categories.length > 0) {
     const uncoveredList = data.waste.uncovered_categories
@@ -244,7 +297,7 @@ function renderWeeklyReport(data: WeeklyReportData): { bodyText: string; bodyMar
       .join(", ");
     wasteLines.push(`- Kategori tanpa faktor emisi (tidak termasuk CO₂e): ${uncoveredList}`);
   }
-  wasteLines.push(`- Catatan: ${data.waste.estimate_note}`);
+  wasteLines.push(`- Catatan: ${ESTIMATE_NOTE_ID}`);
   sections.push({ heading: "Ringkasan Waste Mingguan", lines: wasteLines });
 
   const topItemLines: string[] = [];
@@ -254,7 +307,7 @@ function renderWeeklyReport(data: WeeklyReportData): { bodyText: string; bodyMar
     for (const [idx, item] of data.top_items.entries()) {
       const uncoveredTag = item.co2e_uncovered ? " (kategori belum tercakup faktor emisi)" : "";
       topItemLines.push(
-        `${idx + 1}. ${item.item_name}: ${formatIdr(item.cost_idr)} | ${formatKg(item.waste_kg)} | Estimasi CO₂e: ${formatCo2e(item.co2e_kg_estimate)} (estimasi)${uncoveredTag} | Penyebab utama: ${item.primary_cause}`,
+        `${idx + 1}. ${item.item_name}: ${formatIdr(item.cost_idr)} | ${formatKg(item.waste_kg)} | Estimasi CO₂e: ${formatCo2e(item.co2e_kg_estimate)} (estimasi)${uncoveredTag} | Penyebab utama: ${causeLabel(item.primary_cause)}`,
       );
     }
   }
@@ -266,7 +319,7 @@ function renderWeeklyReport(data: WeeklyReportData): { bodyText: string; bodyMar
   } else {
     for (const cause of data.recurring_causes) {
       causeLines.push(
-        `- ${cause.cause}: ${formatIdr(cause.cost_idr)} (${formatKg(cause.waste_kg)})`,
+        `- ${causeLabel(cause.cause)}: ${formatIdr(cause.cost_idr)} (${formatKg(cause.waste_kg)})`,
       );
     }
   }

@@ -13,6 +13,21 @@ the constant and that its fingerprint (the first 16 hex characters of the SHA-25
 the failure message prints the new fingerprint. The prompt is not fingerprinted: bump the version
 for prompt changes by hand.
 
+## 2026-12-01.4
+
+- Date: 2026-12-01
+- Issue: none (brief language cleanup before the demo)
+- Fingerprint: `6520eda11c2f2967`
+- Changed, rule 2: the reason is "a short, clear reason in Bahasa Indonesia referencing the
+  calendar event or weather, with no English words (for example "Lebaran: banyak pelanggan mudik,
+  permintaan turun.")" (was "a short, clear English reason").
+- Changed, rule 5: the JSON shape's reason is "<short reason in Bahasa Indonesia>".
+- Why: the reason is shown verbatim in the Bahasa Indonesia morning brief and approval cards, so
+  English reasons mixed two languages in one message.
+- Eval to move: forecast (`pnpm eval --dataset forecast`) should hold at 27.3% MAPE, 27.6% better
+  than last week, 28/28 cases (only the reason's language changed); report-faithfulness reason
+  cases should hold too.
+
 ## 2026-12-01.3
 
 - Date: 2026-12-01

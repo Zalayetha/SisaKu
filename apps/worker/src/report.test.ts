@@ -12,7 +12,9 @@ import {
   ANALYZE_DEGRADED_NOTICE,
   createReportStep,
   FORECAST_DEGRADED_NOTICE,
+  ESTIMATE_NOTE_ID,
   getCompletedWeeklyWindow,
+  summarizeEmissionSources,
   verifyReportNumbers,
   type DailyBriefData,
   type WeeklyReportData,
@@ -411,6 +413,53 @@ describe("createReportStep — daily brief", () => {
     expect(data.pending_approval_count).toBe(1);
   });
 
+  it("prints a reason once when every recommendation shares it, and each reason otherwise", async () => {
+    const shared = "Eid al-Fitr reduces city outlet demand as customers travel.";
+    const { context, dbState, flushSaves } = makeBaseContext({
+      recommend: {
+        target_date: "2026-06-06",
+        total_items: 2,
+        pending_approval_count: 1,
+        items: [
+          {
+            recommendation_id: REC_NASI_ID,
+            forecast_id: FORECAST_NASI_ID,
+            item_id: ITEM_NASI_ID,
+            usual_prep_qty: 42,
+            change_pct: 7.1,
+            requires_approval: false,
+            reason: shared,
+          },
+          {
+            recommendation_id: REC_AYAM_ID,
+            forecast_id: FORECAST_AYAM_ID,
+            item_id: ITEM_AYAM_ID,
+            usual_prep_qty: 35,
+            change_pct: -42.9,
+            requires_approval: true,
+            reason: shared,
+          },
+        ],
+      },
+    });
+    await createReportStep().run(context);
+    await flushSaves();
+
+    const bodyText = String(dbState.insertedReports[0]!.bodyText);
+    expect(bodyText).toContain(`Alasan (semua item): ${shared}`);
+    expect(bodyText.split(shared)).toHaveLength(2);
+    expect(bodyText).not.toContain("  Alasan:");
+    expect(bodyText).toContain(`- Catatan: ${ESTIMATE_NOTE_ID}`);
+
+    const distinct = makeBaseContext();
+    await createReportStep().run(distinct.context);
+    await distinct.flushSaves();
+    const distinctText = String(distinct.dbState.insertedReports[0]!.bodyText);
+    expect(distinctText).toContain("  Alasan: Rata-rata 4 minggu terakhir stabil");
+    expect(distinctText).toContain("  Alasan: Kurangi prep setelah lonjakan waste kemarin");
+    expect(distinctText).not.toContain("Alasan (semua item)");
+  });
+
   it("includes degraded-step notices when Forecast or Analyze degraded to fallback", async () => {
     const { context, dbState, flushSaves } = makeBaseContext({
       dbState: {
@@ -777,6 +826,29 @@ describe("createReportStep — daily brief", () => {
     expect(output.reports).toHaveLength(1);
     expect(dbState.insertedReports).toHaveLength(1);
     expect(String(dbState.insertedReports[0]?.bodyText)).toContain("Ayam Utuh 7 kg");
+  });
+});
+
+describe("summarizeEmissionSources", () => {
+  const seeded = (product: string) =>
+    `Production: Our World in Data ghg-per-kg-poore (Poore & Nemecek 2018) product "${product}" per kg raw product. Landfill: 1.134 = DOC 0.15 x ... (IPCC 2019 Refinement Vol 5 Ch 3); see docs/decision/0011.`;
+
+  it("names the seeded datasets once however many food categories cite them", () => {
+    expect(summarizeEmissionSources([seeded("Rice"), seeded("Eggs"), seeded("Tofu")])).toBe(
+      "Our World in Data (Poore & Nemecek 2018) untuk produksi; IPCC 2019 Refinement untuk emisi TPA",
+    );
+  });
+
+  it("keeps any other source as written, once", () => {
+    expect(
+      summarizeEmissionSources([
+        seeded("Rice"),
+        "Our World in Data / IPCC 2006",
+        "Our World in Data / IPCC 2006",
+      ]),
+    ).toBe(
+      "Our World in Data (Poore & Nemecek 2018) untuk produksi; IPCC 2019 Refinement untuk emisi TPA; Our World in Data / IPCC 2006",
+    );
   });
 });
 

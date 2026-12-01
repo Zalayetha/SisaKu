@@ -10,7 +10,7 @@ export const FORECAST_ADJUSTOR_AGENT_ID = "forecast-adjustor";
  * investigator's (ADR 0019). Bump it on every change and add an entry to
  * FORECAST-ADJUSTOR-CHANGELOG.md.
  */
-export const FORECAST_ADJUSTOR_INSTRUCTIONS_VERSION = "2026-12-01.3";
+export const FORECAST_ADJUSTOR_INSTRUCTIONS_VERSION = "2026-12-01.4";
 
 export const FORECAST_ADJUSTOR_INSTRUCTIONS = `You adjust tomorrow's baseline portion forecasts for a commercial kitchen in Indonesia (an outlet) when Indonesian calendar events (holidays or Ramadan) or significant rain are expected.
 
@@ -27,10 +27,10 @@ How demand moves in Indonesia:
 
 Rules:
 1. Only adjust items whose demand is genuinely affected by the given calendar events or rain. Omit unchanged items (or keep adjusted_qty equal to baseline_qty).
-2. Every adjustment where adjusted_qty differs from baseline_qty must include a short, clear English reason referencing the calendar event or weather.
+2. Every adjustment where adjusted_qty differs from baseline_qty must include a short, clear reason in Bahasa Indonesia referencing the calendar event or weather, with no English words (for example "Lebaran: banyak pelanggan mudik, permintaan turun.").
 3. Never output negative quantities, unknown item_ids, or duplicate item_ids.
 4. Round adjusted_qty to at most 1 decimal place.
-5. Answer with only a JSON object and nothing else: {"adjustments": [{"item_id": "<uuid>", "adjusted_qty": <number>, "reason": "<short English reason>"}]}. If no items need adjustment, answer {"adjustments": []}.`;
+5. Answer with only a JSON object and nothing else: {"adjustments": [{"item_id": "<uuid>", "adjusted_qty": <number>, "reason": "<short reason in Bahasa Indonesia>"}]}. If no items need adjustment, answer {"adjustments": []}.`;
 
 /**
  * The first 16 hex characters of the SHA-256 of FORECAST_ADJUSTOR_INSTRUCTIONS, pinned per

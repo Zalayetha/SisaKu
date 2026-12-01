@@ -13,6 +13,25 @@ the constant and that its fingerprint (the first 16 hex characters of the SHA-25
 fails; the failure message prints the new fingerprint. The prompt and tool descriptions are not
 fingerprinted: bump the version for those by hand.
 
+## 2026-12-01.2
+
+- Date: 2026-12-01
+- Issue: none (brief language cleanup before the demo)
+- Fingerprint: `ac33cd91723bab56`
+- Changed, rule 7: evidence is "one short sentence in Bahasa Indonesia" (was "one short English
+  sentence").
+- Added, rule 8: "Write the evidence entirely in Bahasa Indonesia, for a kitchen manager: no
+  English words, and no cause codes such as over_prep or spoilage (say "kelebihan masak" or
+  "basi"). Keep numbers and dates exactly as a tool result writes them (for example "3.24" and
+  "2026-03-19"), and menu item names as written."
+- Why: the morning brief is in Bahasa Indonesia, and the evidence is pasted into it verbatim, so
+  the manager read Indonesian labels around English sentences with raw cause codes ("the waste
+  cause was recorded as over_prep"). Numbers keep the tool's form so the report's number check and
+  the faithfulness eval still match them to the data.
+- Eval to move: report-faithfulness (`pnpm eval --dataset report-faithfulness`) should hold:
+  numbers 20/20 and claims at or above 98% (55/56 with 2026-12-01.1); a drop means the language
+  change cost accuracy.
+
 ## 2026-12-01.1
 
 - Date: 2026-12-01

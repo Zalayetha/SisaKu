@@ -25,7 +25,7 @@ Recommend is the fourth step of the nightly pipeline (ADR 0017, issue #37, spec 
 **`not_required` status and single source of truth**
 
 - `recommendation_status` gains `not_required` (via a Drizzle migration with a hand-written down migration, ADR 0005). Items within ±30% are saved as `not_required` with `approved_by: null`; items over 30% are saved as `pending`. `approved` and `rejected` are written only by a manager or owner with `approved_by` set, preserving the `GLOSSARY.md` rule that agents never grant approval.
-- Following ADR 0017 and ADR 0019 ("no number is stored twice"), `recommendations` keeps its existing columns (`id`, `run_id`, `forecast_id`, `prep_qty`, `confidence`, `status`, `approved_by`), saved atomically via `onSave` (deleting prior rows for `run_id` first). Per-item metadata (`recommendation_id`, `forecast_id`, `item_id`, `usual_prep_qty`, `change_pct`, `requires_approval`, `reason`) lives in Recommend's `pipeline_job_results` summary, reusing `forecasts.reason` when non-null or generating a deterministic one-line English reason.
+- Following ADR 0017 and ADR 0019 ("no number is stored twice"), `recommendations` keeps its existing columns (`id`, `run_id`, `forecast_id`, `prep_qty`, `confidence`, `status`, `approved_by`), saved atomically via `onSave` (deleting prior rows for `run_id` first). Per-item metadata (`recommendation_id`, `forecast_id`, `item_id`, `usual_prep_qty`, `change_pct`, `requires_approval`, `reason`) lives in Recommend's `pipeline_job_results` summary, reusing `forecasts.reason` when non-null or generating a deterministic one-line reason (in Bahasa Indonesia since 2026-12-01, so the brief does not mix languages; English before).
 
 **Fixed-code Telegram approval gate and Lens feedback**
 
