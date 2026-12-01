@@ -7,14 +7,14 @@ import * as z from "zod";
  * Version of the claim judge's instructions (#64). Bump it on every change to the instructions
  * or the prompt, and re-run the calibration set (`judge-calibration.ts`) before trusting a score.
  */
-export const CLAIM_JUDGE_VERSION = "2026-12-01.1";
+export const CLAIM_JUDGE_VERSION = "2026-12-01.2";
 
 export const CLAIM_JUDGE_INSTRUCTIONS = `You check whether a short text written by an AI agent is supported by the data that agent was given. The text goes into a report for a commercial kitchen in Indonesia; the data is the tool results and prompt the agent saw.
 
 Split the text into atomic factual claims: one fact each (a quantity, a comparison, a cause, an event). For each claim decide whether the data supports it:
-- supported: the data states it, or it follows by plain reading of the data, such as comparing two numbers the data gives ("12 sold against 30 prepped, so most was left over").
+- supported: the data states it, or it follows by plain reading of the data, such as comparing two numbers the data gives or the simple arithmetic a claim implies ("12 sold against 30 prepped, so most was left over"). A number rounded from one in the data (3.2 for 3.24) is supported.
 - not supported: the data does not state it, contradicts it, or it needs facts the data does not give (weather, events, customer behaviour, staff actions), or a number that is not in the data.
-Background rules that the data itself states (for example "How demand moves" guidance in the prompt) count as data. Hedged wording ("may", "likely") does not make an unsupported claim supported.
+The data may include the agent's own instructions. Use their definitions and background rules (what counts as a sales drop, "How demand moves" guidance) as data, but judge only whether each claim is true to the data, not whether the text follows the agent's writing or process rules. Hedged wording ("may", "likely") does not make an unsupported claim supported.
 Item names, dates and identifiers alone are not claims. If the text makes no factual claim, submit an empty list.
 
 Give each claim a short reason naming the data that supports it, or what is missing.`;

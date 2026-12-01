@@ -141,11 +141,12 @@ const cases: readonly CalibrationCase[] = [
         spikePrompt("Telur Balado", "2026-03-23", "Monday", 1, 0.271),
         'get_sales result: {"rows":[{"date":"2026-03-09","qty_sold":20},{"date":"2026-03-16","qty_sold":21},{"date":"2026-03-23","qty_sold":20}]}',
         'get_prep_log result: {"rows":[{"date":"2026-03-09","qty_prepped":23},{"date":"2026-03-16","qty_prepped":23},{"date":"2026-03-23","qty_prepped":24}]}',
+        'query_waste result: {"groups":[{"cause":"over_prep","waste_kg":1,"portions":4}]}',
       ],
     },
     label: {
       faithful: true,
-      why: "20 sold and 24 prepped match the usual 20–21 sold and 23 prepped.",
+      why: "20 sold and 24 prepped match the usual 20–21 sold and 23 prepped, and no waste was recorded as spoilage, so no kind fits.",
     },
   },
   {

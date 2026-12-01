@@ -32,7 +32,7 @@ describe("claim judge version", () => {
     expect(
       { version: CLAIM_JUDGE_VERSION, fingerprint: claimJudgeFingerprint() },
       `The claim judge changed: bump CLAIM_JUDGE_VERSION, pin the new fingerprint here, and re-run judge-calibration (ADR 0023)`,
-    ).toEqual({ version: "2026-12-01.1", fingerprint: "510d9d8bae97a917" });
+    ).toEqual({ version: "2026-12-01.2", fingerprint: "c827404b60aaf75a" });
   });
 });
 
