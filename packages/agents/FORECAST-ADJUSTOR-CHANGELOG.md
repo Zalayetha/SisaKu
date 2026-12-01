@@ -13,6 +13,20 @@ the constant and that its fingerprint (the first 16 hex characters of the SHA-25
 the failure message prints the new fingerprint. The prompt is not fingerprinted: bump the version
 for prompt changes by hand.
 
+## 2026-12-01.2
+
+- Date: 2026-12-01
+- Issue: #63
+- Fingerprint: `0eb09c8ed98dcac7`
+- Added: Nyepi closes only outlets in Bali and is an ordinary holiday elsewhere; never cut an item
+  below 30% of its baseline (the Forecast step drops such a cut in code, `MIN_ADJUSTED_SHARE`).
+- Why: the forecast eval on 2026-12-01.1 (gpt-5.6-luna, commit a7efb28) passed, 22.2% better than
+  last week (MAPE 29.3% against 37.7%; 35.2% against the baseline's 46.7% on the adjusted
+  item-days), but forecast 0 for all 9 items at Rumah Makan Sari Minang (Bandung) on Nyepi,
+  19 March, when 195 portions sold. Recommend would have advised cooking nothing.
+- Eval to move: forecast (`pnpm eval --dataset forecast`): no outlet-day forecast near zero, and
+  the 15% bar still met.
+
 ## 2026-12-01.1
 
 - Date: 2026-12-01

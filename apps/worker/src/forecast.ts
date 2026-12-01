@@ -35,6 +35,12 @@ export const RAIN_TRIGGER_PROBABILITY_PCT = 60;
  * leave for mudik over Eid al-Fitr. An adjustment raising demand on such a day is dropped (#63).
  */
 export const DEMAND_FALLS_ON = ["Eid al-Fitr"] as const;
+/**
+ * The lowest share of its baseline an adjustment may cut an item to. Below it the adjustment is
+ * dropped and the baseline kept, so no item that sells is forecast near zero (#63: the model once
+ * forecast 0 for every item at a Bandung outlet on Nyepi).
+ */
+export const MIN_ADJUSTED_SHARE = 0.3;
 /** Time limit per Open-Meteo MCP call before degrading to unavailable. */
 export const WEATHER_TIMEOUT_MS = 10_000;
 
@@ -491,6 +497,12 @@ export async function forecastFor(
       const adj = adjustments.get(row.itemId);
       if (adj && demandFalls && adj.adjusted_qty > row.baselineQty) {
         log(`Dropped an increase for item ${row.itemId} on ${target_date}: demand falls then.`);
+        continue;
+      }
+      if (adj && adj.adjusted_qty < row.baselineQty * MIN_ADJUSTED_SHARE) {
+        log(
+          `Dropped a cut for item ${row.itemId} on ${target_date} to ${adj.adjusted_qty}: below ${MIN_ADJUSTED_SHARE * 100}% of its baseline.`,
+        );
         continue;
       }
       if (adj) {

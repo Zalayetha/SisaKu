@@ -1,4 +1,5 @@
 import type { CompletionModel } from "@anvia/core";
+import type { AgentObservabilityOptions, AgentObserver } from "@anvia/core/observability";
 import {
   callMcpTool,
   FORECAST_ADJUSTOR_INSTRUCTIONS_VERSION,
@@ -77,14 +78,31 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
  * sold. The step reads only sales before the day it forecasts, so the seeded held-out sales never
  * leak into it. Like the pipeline, an adjustment that fails `STEP_ATTEMPTS` times is replaced by
  * the step's fallback. No weather server is connected, so only calendar days call the LLM.
+ * With Lens, each adjustor call is traced with the eval's metadata; a failing Lens is ignored and
+ * reported through `warn`, so it never changes a score.
  */
 export async function runForecastEval({
   env,
   model,
+  lens,
+  warn = () => undefined,
 }: {
   env: EvalEnvironment;
   model: CompletionModel;
+  lens?: { observer: AgentObserver } | undefined;
+  warn?: (warning: string) => void;
 }): Promise<ForecastSuiteReport> {
+  let lensFailures = 0;
+  const observability: AgentObservabilityOptions | undefined = lens
+    ? {
+        observers: { lens: lens.observer },
+        primaryTrace: "lens",
+        errorPolicy: "ignore",
+        onObserverError: () => {
+          lensFailures++;
+        },
+      }
+    : undefined;
   const { from, to } = env.heldOut;
   const dates = datesBetween(from, to);
   const outletRows = await env.db
@@ -129,7 +147,21 @@ export async function runForecastEval({
         try {
           result = await forecastFor(
             { model, log: () => undefined },
-            { run, servers: env.servers, signal: AbortSignal.timeout(FORECAST_TIMEOUT_MS) },
+            {
+              run,
+              servers: env.servers,
+              signal: AbortSignal.timeout(FORECAST_TIMEOUT_MS),
+              trace: {
+                tags: ["eval", "forecast"],
+                metadata: {
+                  eval_dataset: "forecast",
+                  eval_case: `${outlet.name} ${date}`,
+                  instructions_version: FORECAST_ADJUSTOR_INSTRUCTIONS_VERSION,
+                  model: model.modelId,
+                },
+              },
+              ...(observability ? { observability } : {}),
+            },
           );
         } catch (error) {
           errors.push(errorMessage(error));
@@ -176,6 +208,9 @@ export async function runForecastEval({
     }
   }
 
+  if (lensFailures > 0) {
+    warn(`forecast: Lens failed ${lensFailures} time(s); scores are unaffected`);
+  }
   const { items, overall } = scoreForecasts(itemDays);
   const llm = mapes(llmItemDays);
   return {

@@ -3,6 +3,7 @@ import {
   forecastAdjustorInstructionsFingerprint,
 } from "@sisaku/agents";
 import { STEP_ATTEMPTS } from "@sisaku/worker/queue";
+import type { AgentObserver, AgentRunStartArgs } from "@anvia/core/observability";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testDbUrl } from "../../../packages/kitchen-mcp/src/test-fixture";
 import { formatForecastText, runForecastEval } from "./forecast-eval";
@@ -105,5 +106,49 @@ describe.skipIf(!testDbUrl)("Forecast eval", () => {
     );
     expect(text).toContain("statistical baseline 33.4%");
     expect(text).toMatch(/Warung Rina \/ Nasi Putih +forecast +\d+\.\d% +last week +\d+\.\d%/);
+  }, 120_000);
+
+  it("traces each adjustor call to Lens with the eval's metadata, when Lens is given", async () => {
+    const started: AgentRunStartArgs[] = [];
+    const observer: AgentObserver = {
+      async startRun(args) {
+        started.push(args);
+        return { end: () => undefined };
+      },
+    };
+
+    await runForecastEval({ env, model: new ForecastModel(() => []), lens: { observer } });
+
+    expect(started).toHaveLength(10);
+    expect(started[0]!.trace).toMatchObject({
+      name: "forecast-adjustment",
+      tags: ["eval", "forecast"],
+      metadata: {
+        eval_dataset: "forecast",
+        eval_case: expect.stringMatching(/^(Warung Rina|Rumah Makan Sari Minang) 2026-03-\d\d$/),
+        instructions_version: FORECAST_ADJUSTOR_INSTRUCTIONS_VERSION,
+        model: "forecast-script",
+      },
+    });
+  }, 120_000);
+
+  it("scores the same when Lens fails, and warns", async () => {
+    const observer: AgentObserver = {
+      async startRun() {
+        throw new Error("Lens is down");
+      },
+    };
+    const warnings: string[] = [];
+
+    const report = await runForecastEval({
+      env,
+      model: new ForecastModel(() => []),
+      lens: { observer },
+      warn: (w) => warnings.push(w),
+    });
+
+    expect(report.days.filter((d) => d.degraded)).toHaveLength(0);
+    expect(report.overall.statistical_mape).toBeCloseTo(0.334, 3);
+    expect(warnings).toEqual([expect.stringContaining("forecast: Lens failed 10 time(s)")]);
   }, 120_000);
 });

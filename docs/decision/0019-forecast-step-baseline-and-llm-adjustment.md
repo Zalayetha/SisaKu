@@ -35,6 +35,7 @@ Forecast is the third step of the nightly pipeline (ADR 0017, issue #36, spec #9
 **Since 2026-12-01 (#63): no Eid increase**
 
 - The first forecast eval found the adjustor raising demand over Eid al-Fitr, when mudik empties city outlets: the adjusted forecast did worse than the plain baseline (MAPE 55.9% against 46.7% on the item-days it adjusted). The instructions now say how demand moves over Eid, Ramadan and other holidays (version 2026-12-01.1), and the step drops any adjustment that raises an item's demand on a day in `DEMAND_FALLS_ON` (Eid al-Fitr), keeping its baseline. Decreases are kept. A dropped increase is logged and not counted in `adjusted_count`.
+- The same day, after the next run forecast 0 for every item at a Bandung outlet on Nyepi: the instructions say Nyepi closes only Bali (version 2026-12-01.2), and the step drops any adjustment below `MIN_ADJUSTED_SHARE` (30%) of an item's baseline, keeping the baseline, so no item that sells is forecast near zero. Like a dropped Eid increase, it is logged and not counted.
 
 ## Consequences
 

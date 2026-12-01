@@ -96,9 +96,15 @@ try {
     console.log(`\n${formatText(report.suites)}`);
   }
   let forecast: ForecastSuiteReport | undefined;
+  const forecastWarnings: string[] = [];
   if (runForecast) {
     console.error("Running the forecast eval over the held-out days…");
-    forecast = await runForecastEval({ env, model });
+    forecast = await runForecastEval({
+      env,
+      model,
+      ...(lens ? { lens } : {}),
+      warn: (warning) => forecastWarnings.push(warning),
+    });
     console.log(`\n${formatForecastText(forecast)}`);
   }
 
@@ -120,7 +126,9 @@ try {
   const file = `${dir}eval-${json.run.date.replaceAll(":", "-")}.json`;
   writeFileSync(file, `${JSON.stringify(json, null, 2)}\n`);
   console.error(`Result written to ${file}`);
-  for (const warning of report?.warnings ?? []) console.error(`Warning: ${warning}`);
+  for (const warning of [...(report?.warnings ?? []), ...forecastWarnings]) {
+    console.error(`Warning: ${warning}`);
+  }
   exitCode = (report?.exitCode ?? 0) === 1 || (forecast && !forecast.overall.passed) ? 1 : 0;
 } catch (error) {
   // A setup error (bad Lens settings, wrong database, failed migration or seed) is not a score.
