@@ -5,6 +5,7 @@ export * from "./forecast";
 export * from "./ingest";
 export * from "./queue";
 export * from "./recommend";
+export { saveStep, startStep, type Attempt } from "./records";
 export * from "./report";
 export * from "./runs";
 export * from "./schedule";

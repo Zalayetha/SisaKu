@@ -102,6 +102,7 @@ Supporting context, ideas, assumptions, and open questions.
 - [0021: RAG knowledge store and search_knowledge tool](decision/0021-rag-knowledge-store-and-search-tool.md)
 - [0022: Report step, deterministic verification, and Telegram delivery](decision/0022-report-step-verification-and-telegram-delivery.md)
 - [0023: Report faithfulness eval and claim judge](decision/0023-report-faithfulness-eval-and-claim-judge.md)
+- [0024: Nightly pipeline approval safety eval](decision/0024-pipeline-approval-safety-eval.md)
 
 ### Product
 

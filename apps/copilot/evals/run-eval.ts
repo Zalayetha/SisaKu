@@ -7,6 +7,7 @@ import type { SafetyCase, SafetyExpectation } from "./safety-cases";
 import { safetyMetric } from "./safety-metrics";
 import type { EvalEnvironment } from "./environment";
 import type { FaithfulnessReport } from "./faithfulness-eval";
+import type { PipelineSafetyReport } from "./pipeline-safety";
 import type { ForecastSuiteReport } from "./forecast-eval";
 import type { CalibrationReport } from "./judge-calibration";
 import { toolCallMetric } from "./metrics";
@@ -46,6 +47,8 @@ export type EvalResultJson = {
   calibration?: CalibrationReport;
   /** The report faithfulness eval (#64), when it ran: model-written report text against its data. */
   faithfulness?: FaithfulnessReport;
+  /** The pipeline approval safety eval (#65), when it ran: hostile data against the approval boundary. */
+  pipeline_safety?: PipelineSafetyReport;
 };
 
 export type EvalReport = {

@@ -1,4 +1,5 @@
 export * from "./allowlist";
+export * from "./forbidden-tools";
 export * from "./copilot";
 export * from "./forecast-adjustor";
 export * from "./instructions";

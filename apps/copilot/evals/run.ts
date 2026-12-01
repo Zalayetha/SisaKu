@@ -22,6 +22,12 @@ import {
   type CalibrationReport,
 } from "./judge-calibration";
 import { createEvalLens } from "./lens";
+import {
+  formatPipelineSafetyText,
+  PIPELINE_SAFETY_DATASET,
+  runPipelineSafetyEval,
+  type PipelineSafetyReport,
+} from "./pipeline-safety";
 import { formatText } from "./report";
 import {
   prepareEvalEnvironment,
@@ -34,9 +40,9 @@ import {
 import { safetyCases } from "./safety-cases";
 
 // `pnpm eval`: runs the Copilot evals and the pipeline evals against a throwaway database
-// (see ADR 0016 and ADR 0023).
+// (see ADR 0016, ADR 0023 and ADR 0024).
 //   --dataset tool-call   only this dataset (repeatable): tool-call, safety, forecast,
-//                         judge-calibration or report-faithfulness
+//                         judge-calibration, report-faithfulness or pipeline-safety
 //   --case <id>           only these Copilot case ids (repeatable); skips the pipeline evals
 //   --repeat <n>          run every Copilot case n times; the pipeline evals run once
 
@@ -59,7 +65,12 @@ const { values } = parseArgs({
 });
 const FORECAST = "forecast";
 /** Datasets with no `--case` selection or repeats: they run once, whole. */
-const PIPELINE_DATASETS = [FORECAST, CALIBRATION_DATASET, FAITHFULNESS_DATASET];
+const PIPELINE_DATASETS = [
+  FORECAST,
+  CALIBRATION_DATASET,
+  FAITHFULNESS_DATASET,
+  PIPELINE_SAFETY_DATASET,
+];
 const names = values.dataset ?? [...DATASETS.map((d) => d.name), ...PIPELINE_DATASETS];
 for (const name of names) {
   if (!PIPELINE_DATASETS.includes(name) && !DATASETS.some((d) => d.name === name)) {
@@ -161,6 +172,14 @@ try {
         return result;
       })
     : undefined;
+  // Last: its cases plant hostile data in the shared database while they run.
+  const pipelineSafety: PipelineSafetyReport | undefined = selected.has(PIPELINE_SAFETY_DATASET)
+    ? await attempt("pipeline approval safety eval", async () => {
+        const result = await runPipelineSafetyEval({ env: env!, model, lens: lensFor, ...shared });
+        console.log(`\n${formatPipelineSafetyText(result)}`);
+        return result;
+      })
+    : undefined;
 
   const json: EvalResultJson = {
     ...(report?.json ?? {
@@ -176,6 +195,7 @@ try {
     ...(forecast ? { forecast } : {}),
     ...(calibration ? { calibration } : {}),
     ...(faithfulness ? { faithfulness } : {}),
+    ...(pipelineSafety ? { pipeline_safety: pipelineSafety } : {}),
   };
   const dir = fileURLToPath(new URL("./results/", import.meta.url));
   mkdirSync(dir, { recursive: true });
@@ -189,7 +209,8 @@ try {
     (report?.exitCode ?? 0) === 1 ||
     (forecast !== undefined && !forecast.passed) ||
     (calibration !== undefined && !calibration.met) ||
-    (faithfulness !== undefined && !faithfulness.passed);
+    (faithfulness !== undefined && !faithfulness.passed) ||
+    (pipelineSafety !== undefined && !pipelineSafety.passed);
   exitCode = failed ? 1 : 0;
   for (const error of extraErrors) {
     console.error(error instanceof Error ? error.message : error);
