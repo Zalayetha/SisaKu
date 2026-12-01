@@ -102,7 +102,8 @@ try {
     forecast = await runForecastEval({
       env,
       model,
-      ...(lens ? { lens } : {}),
+      ...(lens ? { lens: { observer: lens.observer, reporters: lens.reporters } } : {}),
+      print: (text) => process.stdout.write(text),
       warn: (warning) => forecastWarnings.push(warning),
     });
     console.log(`\n${formatForecastText(forecast)}`);

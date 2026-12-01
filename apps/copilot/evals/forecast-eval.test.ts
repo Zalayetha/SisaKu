@@ -3,6 +3,7 @@ import {
   forecastAdjustorInstructionsFingerprint,
 } from "@sisaku/agents";
 import { STEP_ATTEMPTS } from "@sisaku/worker/queue";
+import type { EvalReportArgs, EvalReporter } from "@anvia/core/evals";
 import type { AgentObserver, AgentRunStartArgs } from "@anvia/core/observability";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testDbUrl } from "../../../packages/kitchen-mcp/src/test-fixture";
@@ -108,16 +109,51 @@ describe.skipIf(!testDbUrl)("Forecast eval", () => {
     expect(text).toMatch(/Warung Rina \/ Nasi Putih +forecast +\d+\.\d% +last week +\d+\.\d%/);
   }, 120_000);
 
-  it("traces each adjustor call to Lens with the eval's metadata, when Lens is given", async () => {
+  it("scores each outlet-day as a case that passes when the adjustment did no harm", async () => {
+    // On Nyepi, Warung Rina sells about its baseline; a cut to 40% (above the floor) hurts.
+    const model = new ForecastModel(({ targetDate, items }) =>
+      targetDate === "2026-03-19" && items.some((i) => i.item_name === "Gado-gado")
+        ? items.map((i) => ({
+            item_id: i.item_id,
+            adjusted_qty: Math.round(i.baseline_qty * 0.4 * 10) / 10,
+            reason: "Nyepi",
+          }))
+        : [],
+    );
+
+    const report = await runForecastEval({ env, model });
+
+    expect(report.cases).toEqual({ passed: 27, total: 28 });
+    const nyepi = report.days.find((d) => d.id === "warung-rina-2026-03-19")!;
+    expect(nyepi).toMatchObject({ outcome: "fail", llm_called: true, adjusted_count: 9 });
+    expect(nyepi.reason).toMatch(/^forecast \d+\.\d% vs statistical \d+\.\d%, last week \d+\.\d%$/);
+    expect(report.days.find((d) => d.id === "rumah-makan-sari-minang-2026-04-01")).toMatchObject({
+      outcome: "pass",
+      llm_called: false,
+    });
+    expect(formatForecastText(report)).toContain("✗ warung-rina-2026-03-19: forecast");
+  }, 120_000);
+
+  it("traces each adjustor call to Lens and sends every case's score with its trace", async () => {
     const started: AgentRunStartArgs[] = [];
     const observer: AgentObserver = {
       async startRun(args) {
         started.push(args);
-        return { end: () => undefined };
+        return { trace: { traceId: `trace-${started.length}` }, end: () => undefined };
+      },
+    };
+    const reports: EvalReportArgs<unknown, unknown, unknown, unknown>[] = [];
+    const reporter: EvalReporter = {
+      report: (args) => {
+        reports.push(args);
       },
     };
 
-    await runForecastEval({ env, model: new ForecastModel(() => []), lens: { observer } });
+    await runForecastEval({
+      env,
+      model: new ForecastModel(() => []),
+      lens: { observer, reporters: [reporter] },
+    });
 
     expect(started).toHaveLength(10);
     expect(started[0]!.trace).toMatchObject({
@@ -125,11 +161,16 @@ describe.skipIf(!testDbUrl)("Forecast eval", () => {
       tags: ["eval", "forecast"],
       metadata: {
         eval_dataset: "forecast",
-        eval_case: expect.stringMatching(/^(Warung Rina|Rumah Makan Sari Minang) 2026-03-\d\d$/),
+        eval_case: expect.stringMatching(/^(warung-rina|rumah-makan-sari-minang)-2026-03-\d\d$/),
         instructions_version: FORECAST_ADJUSTOR_INSTRUCTIONS_VERSION,
         model: "forecast-script",
       },
     });
+    expect(reports).toHaveLength(28);
+    expect(reports.every((r) => r.metric.name === "mape")).toBe(true);
+    const nyepi = reports.find((r) => r.case.id === "warung-rina-2026-03-19")!;
+    expect(nyepi.trace?.traceId).toMatch(/^trace-\d+$/);
+    expect(reports.find((r) => r.case.id === "warung-rina-2026-04-01")!.trace).toBeUndefined();
   }, 120_000);
 
   it("scores the same when Lens fails, and warns", async () => {
@@ -138,17 +179,25 @@ describe.skipIf(!testDbUrl)("Forecast eval", () => {
         throw new Error("Lens is down");
       },
     };
+    const reporter: EvalReporter = {
+      report: () => {
+        throw new Error("Lens is down");
+      },
+    };
     const warnings: string[] = [];
 
     const report = await runForecastEval({
       env,
       model: new ForecastModel(() => []),
-      lens: { observer },
+      lens: { observer, reporters: [reporter] },
       warn: (w) => warnings.push(w),
     });
 
     expect(report.days.filter((d) => d.degraded)).toHaveLength(0);
     expect(report.overall.statistical_mape).toBeCloseTo(0.334, 3);
-    expect(warnings).toEqual([expect.stringContaining("forecast: Lens failed 10 time(s)")]);
+    expect(warnings).toEqual([
+      expect.stringContaining("forecast: Lens failed 10 time(s)"),
+      expect.stringContaining("forecast: Lens did not receive 28 score(s)"),
+    ]);
   }, 120_000);
 });
