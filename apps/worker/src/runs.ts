@@ -5,11 +5,13 @@ import {
   outlets,
   PIPELINE_STEPS,
   pipelineJobs,
+  type PipelineStep,
   type createDb,
 } from "@sisaku/db";
 import { and, eq, sql } from "drizzle-orm";
 import * as z from "zod";
 import { recordFailure } from "./records";
+import type { ReportDeliveryQueue } from "./delivery";
 import { createPipelineQueue, type PipelineRedis } from "./queue";
 
 export type Db = ReturnType<typeof createDb>["db"];
@@ -26,11 +28,31 @@ export type PipelineRunsDeps = {
   redis: PipelineRedis;
   /** The wait before a step's first retry, doubled for each one after. Tests shorten it. */
   retryDelayMs?: number;
+  /** Left out, recovered run failures do not enqueue Telegram failure alerts. */
+  delivery?: Pick<ReportDeliveryQueue, "enqueueFailedRunAlert">;
+  log?: (message: string, error?: unknown) => void;
 };
 
 /** Creates pipeline runs. A worker executes them. */
-export function createPipelineRuns({ db, redis, retryDelayMs }: PipelineRunsDeps) {
+export function createPipelineRuns({
+  db,
+  redis,
+  retryDelayMs,
+  delivery,
+  log = (message, error) => console.error(message, error ?? ""),
+}: PipelineRunsDeps) {
   const queue = createPipelineQueue(redis, retryDelayMs);
+
+  async function recordRecoveredFailure(runId: string, step: PipelineStep, reason: string) {
+    const failedAt = await recordFailure(db, { runId, step }, reason);
+    if (failedAt && delivery) {
+      await delivery
+        .enqueueFailedRunAlert(runId, failedAt)
+        .catch((failure: unknown) =>
+          log(`Could not enqueue failed-run alert for run ${runId}`, failure),
+        );
+    }
+  }
 
   async function findOutlet(idOrName: string): Promise<string> {
     const found = await db
@@ -126,7 +148,7 @@ export function createPipelineRuns({ db, redis, retryDelayMs }: PipelineRunsDeps
           throw new RunRefused(`Run ${run.id} for this outlet and date is already in progress`);
         }
         if (state.type === "failed") {
-          await recordFailure(db, { runId: run.id, step: state.step }, state.reason);
+          await recordRecoveredFailure(run.id, state.step, state.reason);
           run = await findOrCreate(outletId, date);
         }
       }
@@ -151,7 +173,7 @@ export function createPipelineRuns({ db, redis, retryDelayMs }: PipelineRunsDeps
         const state = await queue.state(run.id);
         if (state.type === "missing") await queue.add(run.id);
         if (state.type === "failed") {
-          await recordFailure(db, { runId: run.id, step: state.step }, state.reason);
+          await recordRecoveredFailure(run.id, state.step, state.reason);
         }
       }
       return true;

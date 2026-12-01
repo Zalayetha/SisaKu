@@ -30,10 +30,10 @@ const knowledge = initWorkerKnowledge();
 // Optional: missing TELEGRAM_BOT_TOKEN logs a warning and skips Telegram delivery (ADR 0022).
 const telegramSender = createTelegramSender();
 
-const runs = createPipelineRuns({ db, redis });
+const deliveryQueue = createReportDeliveryQueue({ redis });
+const runs = createPipelineRuns({ db, redis, delivery: deliveryQueue });
 const schedule = createPipelineSchedule({ db, redis, runs });
 await schedule.sync();
-const deliveryQueue = createReportDeliveryQueue({ redis });
 const deliveryWorker = createReportDeliveryWorker({ db, redis, sender: telegramSender });
 const worker = createPipelineWorker({
   db,

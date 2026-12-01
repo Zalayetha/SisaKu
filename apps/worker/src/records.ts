@@ -142,17 +142,20 @@ export async function recordAttemptError(
  * Records that BullMQ gave up on a step, which stops its run: the later steps wait for it. A step
  * that already has its result, or a run that already ended, keeps its status. With `attempt`, only
  * if no other one has started since, as a retry by hand does.
+ *
+ * Returns the `finishedAt` timestamp written when `agent_runs` transitioned from `running` to
+ * `failed`, or `undefined` when nothing changed.
  */
 export async function recordFailure(
   db: Db,
   { runId, step }: PipelineJobData,
   message: string,
   attempt?: Attempt,
-): Promise<void> {
+): Promise<Date | undefined> {
   const finishedAt = new Date();
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     const job = await lockStep(tx, { runId, step });
-    if (attempt && !isCurrent(job, attempt)) return;
+    if (attempt && !isCurrent(job, attempt)) return undefined;
     await tx
       .update(pipelineJobs)
       .set({ status: "failed", error: message, finishedAt })
@@ -163,9 +166,11 @@ export async function recordFailure(
           inArray(pipelineJobs.status, ["pending", "running"]),
         ),
       );
-    await tx
+    const updatedRun = await tx
       .update(agentRuns)
       .set({ status: "failed", error: `${step}: ${message}`, finishedAt })
-      .where(and(eq(agentRuns.id, runId), eq(agentRuns.status, "running")));
+      .where(and(eq(agentRuns.id, runId), eq(agentRuns.status, "running")))
+      .returning({ id: agentRuns.id });
+    return updatedRun.length > 0 ? finishedAt : undefined;
   });
 }
