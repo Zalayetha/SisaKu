@@ -8,7 +8,7 @@ import { createAnalyzeStep } from "./analyze";
 import { createForecastStep } from "./forecast";
 import { ingestStep } from "./ingest";
 import { recommendStep } from "./recommend";
-import { createReportStep } from "./report";
+import { createReportStep, type ReportKnowledge } from "./report";
 import type { Db, Tx } from "./runs";
 
 /** Thrown by a step when trying again cannot help, so it gets no other attempt. */
@@ -44,6 +44,11 @@ export type StepContext = {
    * written any other way are left behind by a failed attempt.
    */
   onSave(write: (tx: Tx) => Promise<void>): void;
+  /**
+   * Optional post-commit side effect run after `saveStep` commits (e.g. non-blocking Qdrant RAG
+   * indexing of a persisted weekly report). Errors here are logged and never fail a committed step.
+   */
+  afterSave?(work: () => Promise<void>): void;
 };
 
 /** One step of the nightly pipeline. Replacing a stub means replacing one of these. */
@@ -62,23 +67,32 @@ export const DEFAULT_TIME_LIMIT_MS = 5 * 60 * 1000;
 
 export type PipelineSteps = { readonly [Step in PipelineStep]: StepDefinition };
 
+function isReportKnowledge(
+  knowledge: SpikeKnowledge | ReportKnowledge | undefined,
+): knowledge is ReportKnowledge {
+  return Boolean(
+    knowledge && "upsert" in knowledge.store && typeof knowledge.store.upsert === "function",
+  );
+}
+
 /** What the pipeline's own steps are built with. */
 export type StepDeps = {
   /** The model every agent a step runs uses (technical design: one model for every agent). */
   readonly model: CompletionModel;
   /** Optional Open-Meteo MCP server for tomorrow's rain forecast (ADR 0019). */
   readonly weatherServer?: McpServer | undefined;
-  /** Optional Qdrant + embedding model for Spike Investigator search_knowledge (ADR 0018, ADR 0021). */
-  readonly knowledge?: SpikeKnowledge | undefined;
+  /** Optional Qdrant + embedding model for Spike Investigator search_knowledge and weekly report indexing (ADR 0018, ADR 0021, ADR 0022). */
+  readonly knowledge?: SpikeKnowledge | ReportKnowledge | undefined;
 };
 
 /** The nightly pipeline's steps. */
 export function defaultSteps({ model, weatherServer, knowledge }: StepDeps): PipelineSteps {
+  const reportKnowledge = isReportKnowledge(knowledge) ? knowledge : undefined;
   return {
     ingest: ingestStep,
     analyze: createAnalyzeStep({ model, knowledge }),
     forecast: createForecastStep({ model, weatherServer }),
     recommend: recommendStep,
-    report: createReportStep(),
+    report: createReportStep({ knowledge: reportKnowledge }),
   };
 }

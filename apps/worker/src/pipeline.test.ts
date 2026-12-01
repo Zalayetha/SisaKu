@@ -146,7 +146,15 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("nightly pipeline", () => {
         "succeeded",
         1,
         expect.objectContaining({
-          reports: [expect.objectContaining({ kind: "daily_brief", business_date: DATE })],
+          reports: [
+            expect.objectContaining({ kind: "daily_brief", business_date: DATE }),
+            expect.objectContaining({
+              kind: "weekly_report",
+              business_date: DATE,
+              period_start: "2026-02-23",
+              period_end: DATE,
+            }),
+          ],
         }),
       ],
     ]);

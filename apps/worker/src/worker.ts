@@ -185,9 +185,12 @@ export function createPipelineWorker(deps: PipelineWorkerDeps) {
   ): Promise<{ status: "succeeded" } | { status: "degraded"; error: unknown }> {
     const { runId, step } = attempt;
     const definition = steps[step];
-    async function produce(work: (context: StepContext) => Promise<unknown>): Promise<Produced> {
+    async function produce(
+      work: (context: StepContext) => Promise<unknown>,
+    ): Promise<Produced & { afterSaves: readonly (() => Promise<void>)[] }> {
       const outputs = await loadOutputs(runId, step);
       const writes: ((tx: Tx) => Promise<void>)[] = [];
+      const afterSaves: (() => Promise<void>)[] = [];
       const raw = await withinTimeLimit(
         step,
         definition.timeLimitMs ?? DEFAULT_TIME_LIMIT_MS,
@@ -201,9 +204,20 @@ export function createPipelineWorker(deps: PipelineWorkerDeps) {
             observability: span.observability,
             signal,
             onSave: (write) => void writes.push(write),
+            afterSave: (fn) => void afterSaves.push(fn),
           }),
       );
-      return { output: toStored(step, raw), writes };
+      return { output: toStored(step, raw), writes, afterSaves };
+    }
+
+    async function runAfterSaves(afterSaves: readonly (() => Promise<void>)[]) {
+      for (const work of afterSaves) {
+        try {
+          await work();
+        } catch (error) {
+          log(`Post-save hook of ${step} in run ${runId} failed`, error);
+        }
+      }
     }
 
     let lastError: unknown = interrupted;
@@ -211,6 +225,7 @@ export function createPipelineWorker(deps: PipelineWorkerDeps) {
       try {
         const produced = await produce((context) => definition.run(context));
         await saveStep(db, attempt, produced, { status: "succeeded" });
+        await runAfterSaves(produced.afterSaves);
         return { status: "succeeded" };
       } catch (error) {
         // BullMQ counts failures only, the record counts kills too.
@@ -238,6 +253,7 @@ export function createPipelineWorker(deps: PipelineWorkerDeps) {
       if (interrupted && job.stalledCounter >= MAX_KILLS) throw new Error("interrupted too often");
       const produced = await produce((context) => fallback(context, lastError));
       await saveStep(db, attempt, produced, { status: "degraded", error: message });
+      await runAfterSaves(produced.afterSaves);
       return { status: "degraded", error: lastError };
     } catch (error) {
       log(`The fallback of ${step} in run ${runId} failed`, error);
