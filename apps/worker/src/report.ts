@@ -13,7 +13,7 @@ import {
   REPORT_KINDS,
   reports,
   type PipelineStep,
-  type WasteCause,
+  CAUSE_LABELS,
 } from "@sisaku/db";
 import type { ComputeCo2eInput, ComputeCo2eOutput } from "@sisaku/impact-mcp";
 import type { QueryWasteInput, QueryWasteOutput } from "@sisaku/kitchen-mcp";
@@ -120,18 +120,9 @@ export function summarizeEmissionSources(sources: readonly string[]): string {
   return [...labels].join("; ");
 }
 
-/** Waste causes in Bahasa Indonesia, matching the Copilot's waste card (apps/copilot/src/waste/card.ts). */
-const CAUSE_LABELS_ID: Record<WasteCause, string> = {
-  over_prep: "Kelebihan masak",
-  spoilage: "Basi",
-  plate_waste: "Sisa piring",
-  prep_error: "Salah masak",
-  expired: "Kedaluwarsa",
-};
-
 /** A cause code as the reader sees it; a code with no label (such as "other") becomes "Lainnya". */
 export function causeLabel(cause: string): string {
-  return (CAUSE_LABELS_ID as Record<string, string>)[cause] ?? "Lainnya";
+  return (CAUSE_LABELS as Record<string, string>)[cause] ?? "Lainnya";
 }
 
 /** Renders a section's per-item reasons, printing a reason once when every item shares it. */

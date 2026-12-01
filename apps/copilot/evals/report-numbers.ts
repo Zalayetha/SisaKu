@@ -7,9 +7,12 @@ export type WrittenNumber = {
   percent: boolean;
 };
 
-/** Month names and their abbreviations, as whole words; May apart, as it is also a verb. */
+/**
+ * Month names and their abbreviations, English and Bahasa Indonesia, as whole words; May apart, as
+ * it is also an English verb (the Indonesian Mei is not).
+ */
 const MONTHS =
-  "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+  "jan(?:uary|uari)?|feb(?:ruary|ruari)?|mar(?:ch|et)?|apr(?:il)?|mei|jun(?:e|i)?|jul(?:y|i)?|aug(?:ust)?|agu(?:stus)?|agt|sep(?:t(?:ember)?)?|oct(?:ober)?|okt(?:ober)?|nov(?:ember)?|dec(?:ember)?|des(?:ember)?";
 const DAY = "\\d{1,2}(?:st|nd|rd|th)?";
 const YEAR = "(?:,?\\s+\\d{4}\\b)?";
 /** Text that holds digits but no quantity: ids, dates and cited knowledge chunks (ADR 0021). */

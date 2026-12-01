@@ -1,7 +1,7 @@
 import { createTool } from "@anvia/core";
 import { WASTE_CAUSES, type WasteCause } from "@sisaku/db";
 import { z } from "zod";
-import { CAUSE_LABELS } from "../waste/card";
+import { CAUSE_LABELS } from "@sisaku/db";
 import type { ChartRenderer, ChartSpec } from "./render";
 import {
   breakdownSpec,

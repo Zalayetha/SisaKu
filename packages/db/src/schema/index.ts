@@ -34,6 +34,18 @@ export const WASTE_CAUSES = [
 ] as const;
 export type WasteCause = (typeof WASTE_CAUSES)[number];
 
+/**
+ * Each cause as a person reads it, in Bahasa Indonesia: the Copilot's waste card and charts and the
+ * nightly pipeline's reports all show these.
+ */
+export const CAUSE_LABELS: Record<WasteCause, string> = {
+  over_prep: "Kelebihan masak",
+  spoilage: "Basi",
+  plate_waste: "Sisa piring",
+  prep_error: "Salah masak",
+  expired: "Kedaluwarsa",
+};
+
 /** Largest waste weight one entry can hold: `waste_entries.weight_kg` is numeric(8, 3). */
 export const MAX_WASTE_WEIGHT_KG = 99999.999;
 export const recommendationStatus = pgEnum("recommendation_status", [

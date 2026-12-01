@@ -1,15 +1,6 @@
 import { MAX_CHANNEL_ACTION_LABEL_LENGTH, type ChannelAction } from "@anvia/channel";
-import { WASTE_CAUSES, type WasteCause } from "@sisaku/db";
+import { CAUSE_LABELS, WASTE_CAUSES, type WasteCause } from "@sisaku/db";
 import { guessStage, type GuessLine, type WasteGuess } from "./guess";
-
-/** The card is fixed code, so it speaks Bahasa Indonesia like the other fixed replies. */
-export const CAUSE_LABELS: Record<WasteCause, string> = {
-  over_prep: "Kelebihan masak",
-  spoilage: "Basi",
-  plate_waste: "Sisa piring",
-  prep_error: "Salah masak",
-  expired: "Kedaluwarsa",
-};
 
 export type Card = { text: string; actions?: readonly ChannelAction[] };
 

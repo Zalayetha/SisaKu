@@ -22,6 +22,14 @@ describe("numbersIn", () => {
     ).toEqual([21, 30, 2, 4]);
   });
 
+  it("ignores dates written with an Indonesian month name, day first or month first", () => {
+    expect(
+      numbersIn(
+        "Terjual 56 porsi pada 19 Maret 2026, 85 pada Mei 4, 77 pada 5 Agustus, 3 pada Des 1 dan 9 pada Okt. 2",
+      ).map((n) => n.value),
+    ).toEqual([56, 85, 77, 3, 9]);
+  });
+
   it("keeps a number before a word that only starts like a month", () => {
     expect(
       numbersIn("Prep of 20 may explain it; 12 decreased, 7 marked as expired").map((n) => n.value),
