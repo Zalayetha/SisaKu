@@ -89,10 +89,10 @@ function computeChange(
 function fallbackReason(historyDays: number, lowConfidence: boolean, baselineQty: number): string {
   if (lowConfidence) {
     return baselineQty > 0
-      ? "Based on 14-day usual prep (low confidence)"
-      : "No recent sales or prep history (low confidence)";
+      ? "Berdasarkan rata-rata prep 14 hari terakhir (keyakinan rendah)"
+      : "Belum ada riwayat penjualan atau prep terbaru (keyakinan rendah)";
   }
-  return `Based on ${historyDays}-week weekday average`;
+  return `Berdasarkan rata-rata hari yang sama selama ${historyDays} minggu`;
 }
 
 function saveRecommendationRows(

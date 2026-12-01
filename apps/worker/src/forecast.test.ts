@@ -1014,7 +1014,7 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Forecast step", () => {
       date: "2027-05-01",
       baselineQty: 105,
       adjustedQty: 105,
-      reason: "AI adjustment unavailable today",
+      reason: "Penyesuaian AI tidak tersedia hari ini",
       model: "baseline",
     });
     expect(rowByItem.get(ids.rendang)).toMatchObject({
@@ -1024,7 +1024,7 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Forecast step", () => {
       date: "2027-05-01",
       baselineQty: 43,
       adjustedQty: 43,
-      reason: "AI adjustment unavailable today",
+      reason: "Penyesuaian AI tidak tersedia hari ini",
       model: "baseline",
     });
   });
@@ -1083,13 +1083,13 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Forecast step", () => {
     expect(rowByItem.get(ids.nasi)).toMatchObject({
       baselineQty: 85,
       adjustedQty: 85,
-      reason: "AI adjustment unavailable today",
+      reason: "Penyesuaian AI tidak tersedia hari ini",
       model: "baseline",
     });
     expect(rowByItem.get(ids.rendang)).toMatchObject({
       baselineQty: 32,
       adjustedQty: 32,
-      reason: "AI adjustment unavailable today",
+      reason: "Penyesuaian AI tidak tersedia hari ini",
       model: "baseline",
     });
   });

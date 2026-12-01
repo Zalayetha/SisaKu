@@ -150,13 +150,13 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Recommend step", () => {
       usual_prep_qty: 100,
       change_pct: 30,
       requires_approval: false,
-      reason: "Based on 4-week weekday average",
+      reason: "Berdasarkan rata-rata hari yang sama selama 4 minggu",
     });
     expect(rendangSummary).toMatchObject({
       usual_prep_qty: 40,
       change_pct: 32.5,
       requires_approval: true,
-      reason: "Based on 4-week weekday average",
+      reason: "Berdasarkan rata-rata hari yang sama selama 4 minggu",
     });
 
     expect(result.recommendations).toHaveLength(2);
@@ -227,13 +227,13 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Recommend step", () => {
       usual_prep_qty: 40,
       change_pct: 50,
       requires_approval: true,
-      reason: "Based on 3-week weekday average",
+      reason: "Berdasarkan rata-rata hari yang sama selama 3 minggu",
     });
     expect(rendangSummary).toMatchObject({
       usual_prep_qty: 50,
       change_pct: 0,
       requires_approval: false,
-      reason: "Based on 2-week weekday average",
+      reason: "Berdasarkan rata-rata hari yang sama selama 2 minggu",
     });
 
     const nasiRec = result.recommendations.find((r) => r.id === nasiSummary.recommendation_id)!;
@@ -268,13 +268,13 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Recommend step", () => {
       usual_prep_qty: 0,
       change_pct: 0,
       requires_approval: false,
-      reason: "No recent sales or prep history (low confidence)",
+      reason: "Belum ada riwayat penjualan atau prep terbaru (keyakinan rendah)",
     });
     expect(rendangSummary).toMatchObject({
       usual_prep_qty: 0,
       change_pct: null,
       requires_approval: true,
-      reason: "Based on 2-week weekday average",
+      reason: "Berdasarkan rata-rata hari yang sama selama 2 minggu",
     });
 
     const nasiRec = result.recommendations.find((r) => r.id === nasiSummary.recommendation_id)!;
@@ -307,13 +307,13 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Recommend step", () => {
       usual_prep_qty: 2,
       change_pct: 0,
       requires_approval: false,
-      reason: "Based on 2-week weekday average",
+      reason: "Berdasarkan rata-rata hari yang sama selama 2 minggu",
     });
     expect(rendangSummary).toMatchObject({
       usual_prep_qty: 1,
       change_pct: 0,
       requires_approval: false,
-      reason: "Based on 14-day usual prep (low confidence)",
+      reason: "Berdasarkan rata-rata prep 14 hari terakhir (keyakinan rendah)",
     });
 
     const nasiRec = result.recommendations.find((r) => r.id === nasiSummary.recommendation_id)!;
@@ -362,8 +362,8 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Recommend step", () => {
 
     const nasiSummary = result.output!.items.find((i) => i.item_id === ids.nasi)!;
     const rendangSummary = result.output!.items.find((i) => i.item_id === ids.rendang)!;
-    expect(nasiSummary.reason).toBe("AI adjustment unavailable today");
-    expect(rendangSummary.reason).toBe("AI adjustment unavailable today");
+    expect(nasiSummary.reason).toBe("Penyesuaian AI tidak tersedia hari ini");
+    expect(rendangSummary.reason).toBe("Penyesuaian AI tidak tersedia hari ini");
 
     const nasiRec = result.recommendations.find((r) => r.id === nasiSummary.recommendation_id)!;
     const rendangRec = result.recommendations.find(

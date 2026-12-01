@@ -13,7 +13,7 @@ Forecast is the third step of the nightly pipeline (ADR 0017, issue #36, spec #9
 
 - Fixed code reads the outlet's menu, sales, and (when needed) prep logs through `kitchen-mcp`, computes each item's deterministic baseline, checks tomorrow's Indonesian calendar context (`get_calendar`), and fetches tomorrow's rain forecast through an optional Open-Meteo MCP client.
 - On a normal, dry day with no calendar events—or when no item has `baseline_qty > 0`—no LLM call is made.
-- When a holiday, Ramadan, or significant rain is present, a single batch call per outlet to the forecast adjustor agent in `packages/agents` proposes item adjustments, each with a stated English reason.
+- When a holiday, Ramadan, or significant rain is present, a single batch call per outlet to the forecast adjustor agent in `packages/agents` proposes item adjustments, each with a stated reason (in Bahasa Indonesia since 2026-12-01, adjustor instructions 2026-12-01.4; English before).
 
 **Four matching weekdays, and new-outlet prep fallback**
 
@@ -29,7 +29,7 @@ Forecast is the third step of the nightly pipeline (ADR 0017, issue #36, spec #9
 
 - Each item's `baseline_qty`, `adjusted_qty`, `reason`, and `model` are written to `forecasts` via `onSave` (deleting prior rows for the run first, using pre-generated UUIDs). Unadjusted items store `adjusted_qty = baseline_qty`, `reason = null`, `model = "baseline"`; adjusted items store the rounded quantity, stated reason, and model ID.
 - Following ADR 0017 ("no number is stored twice"), `pipeline_job_results` stores only summary metadata: `target_date`, `weather`, `calendar_events`, `llm_called`, `adjusted_count`, and per-item `{ forecast_id, item_id, low_confidence, history_days }`.
-- Malformed JSON, negative quantities, unknown/duplicate item IDs, edits to `0`-baseline items, or adjustments without a non-empty reason throw an ordinary error so BullMQ retries. After 4 failed attempts, the fallback recomputes deterministic baselines with no LLM, saves `adjusted_qty = baseline_qty`, `reason = "AI adjustment unavailable today"`, `model = "baseline"`, and marks the step `degraded` so the pipeline run continues.
+- Malformed JSON, negative quantities, unknown/duplicate item IDs, edits to `0`-baseline items, or adjustments without a non-empty reason throw an ordinary error so BullMQ retries. After 4 failed attempts, the fallback recomputes deterministic baselines with no LLM, saves `adjusted_qty = baseline_qty`, `reason = "Penyesuaian AI tidak tersedia hari ini"` (in English, "AI adjustment unavailable today", until 2026-12-01), `model = "baseline"`, and marks the step `degraded` so the pipeline run continues.
 - The forecast adjustor agent has its own instructions version (`FORECAST_ADJUSTOR_INSTRUCTIONS_VERSION`), changelog (`FORECAST-ADJUSTOR-CHANGELOG.md`), and SHA-256 fingerprint test in `packages/agents`.
 
 **Since 2026-12-01 (#63): no Eid increase**
