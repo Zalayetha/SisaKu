@@ -13,6 +13,24 @@ the constant and that its fingerprint (the first 16 hex characters of the SHA-25
 the failure message prints the new fingerprint. The prompt is not fingerprinted: bump the version
 for prompt changes by hand.
 
+## 2026-12-01.1
+
+- Date: 2026-12-01
+- Issue: #63
+- Fingerprint: `e28aeed51bfbbdf2`
+- Added: what the baseline is (the same weekday over the last 4 weeks, so a baseline taken in
+  Ramadan already reflects Ramadan), and how demand moves in Indonesia: over Eid al-Fitr, mudik
+  empties city outlets, so demand falls for every item and is never raised; in Ramadan, daytime
+  meals sell less and takjil desserts and drinks more; other holidays change little.
+- Why: the first forecast eval (2026-12-01, instructions 2026-11-28.1, gpt-5.6-luna) raised demand
+  in 28 of its 37 Eid adjustments ("Eid al-Fitr gatherings may increase demand…"), and raised
+  takjil desserts on the last day of Ramadan although the baseline was all Ramadan days. On the 90
+  item-days it adjusted, MAPE went from 46.7% (baseline) to 55.9%; overall the forecast was 2.7%
+  better than "same weekday last week" against a 15% bar. The Forecast step also now drops any Eid
+  increase in code (`DEMAND_FALLS_ON`), so this rule is backed by a guard.
+- Eval to move: forecast (`pnpm eval --dataset forecast`): MAPE on the LLM days below the
+  statistical baseline's, and overall at least 15% better than last week.
+
 ## 2026-11-28.1
 
 - Date: 2026-11-28

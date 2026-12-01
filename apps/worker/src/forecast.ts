@@ -30,6 +30,11 @@ export const FALLBACK_REASON = "AI adjustment unavailable today";
 export const RAIN_TRIGGER_MM = 5;
 /** Tomorrow's rain probability (%) at or above which rain triggers LLM adjustment (ADR 0019). */
 export const RAIN_TRIGGER_PROBABILITY_PCT = 60;
+/**
+ * Calendar events (by name prefix) during which an outlet's demand only falls: city customers
+ * leave for mudik over Eid al-Fitr. An adjustment raising demand on such a day is dropped (#63).
+ */
+export const DEMAND_FALLS_ON = ["Eid al-Fitr"] as const;
 /** Time limit per Open-Meteo MCP call before degrading to unavailable. */
 export const WEATHER_TIMEOUT_MS = 10_000;
 
@@ -479,8 +484,15 @@ export async function forecastFor(
       observability,
       abortSignal: signal,
     });
+    const demandFalls = calendar_events.some((e) =>
+      DEMAND_FALLS_ON.some((prefix) => e.name.startsWith(prefix)),
+    );
     for (const row of rowsToInsert) {
       const adj = adjustments.get(row.itemId);
+      if (adj && demandFalls && adj.adjusted_qty > row.baselineQty) {
+        log(`Dropped an increase for item ${row.itemId} on ${target_date}: demand falls then.`);
+        continue;
+      }
       if (adj) {
         row.adjustedQty = adj.adjusted_qty;
         row.reason = adj.reason;

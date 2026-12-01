@@ -32,6 +32,10 @@ Forecast is the third step of the nightly pipeline (ADR 0017, issue #36, spec #9
 - Malformed JSON, negative quantities, unknown/duplicate item IDs, edits to `0`-baseline items, or adjustments without a non-empty reason throw an ordinary error so BullMQ retries. After 4 failed attempts, the fallback recomputes deterministic baselines with no LLM, saves `adjusted_qty = baseline_qty`, `reason = "AI adjustment unavailable today"`, `model = "baseline"`, and marks the step `degraded` so the pipeline run continues.
 - The forecast adjustor agent has its own instructions version (`FORECAST_ADJUSTOR_INSTRUCTIONS_VERSION`), changelog (`FORECAST-ADJUSTOR-CHANGELOG.md`), and SHA-256 fingerprint test in `packages/agents`.
 
+**Since 2026-12-01 (#63): no Eid increase**
+
+- The first forecast eval found the adjustor raising demand over Eid al-Fitr, when mudik empties city outlets: the adjusted forecast did worse than the plain baseline (MAPE 55.9% against 46.7% on the item-days it adjusted). The instructions now say how demand moves over Eid, Ramadan and other holidays (version 2026-12-01.1), and the step drops any adjustment that raises an item's demand on a day in `DEMAND_FALLS_ON` (Eid al-Fitr), keeping its baseline. Decreases are kept. A dropped increase is logged and not counted in `adjusted_count`.
+
 ## Consequences
 
 - Normal dry nights make zero LLM calls, keeping nightly runs fast and inexpensive.

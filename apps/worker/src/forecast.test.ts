@@ -663,6 +663,44 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Forecast step", () => {
     }
   });
 
+  it("drops an Eid al-Fitr adjustment that raises demand and keeps one that lowers it", async () => {
+    // Business date 2027-03-10 (Wednesday) -> target 2027-03-11 (Thursday, Eid al-Fitr 2027).
+    // Matching Thursdays with sales: 2027-02-18, 2027-02-25, 2027-03-04.
+    await db.insert(sales).values(
+      ["2027-02-18", "2027-02-25", "2027-03-04"].flatMap((date) => [
+        { outletId: ids.outletA, itemId: ids.nasi, date, qtySold: 100 },
+        { outletId: ids.outletA, itemId: ids.rendang, date, qtySold: 40 },
+      ]),
+    );
+    const model = ScriptedModel.of([
+      {
+        text: JSON.stringify({
+          adjustments: [
+            { item_id: ids.nasi, adjusted_qty: 70, reason: "Mudik empties the city over Eid" },
+            { item_id: ids.rendang, adjusted_qty: 50, reason: "Rendang is a festive Eid dish" },
+          ],
+        }),
+      },
+    ]);
+
+    const { output, rows } = await runForecast(ids.outletA, "2027-03-10", { model });
+
+    expect(output.llm_called).toBe(true);
+    expect(output.adjusted_count).toBe(1);
+    const rowByItem = new Map(rows.map((r) => [r.itemId, r]));
+    expect(rowByItem.get(ids.nasi)).toMatchObject({
+      adjustedQty: 70,
+      reason: "Mudik empties the city over Eid",
+      model: "scripted",
+    });
+    expect(rowByItem.get(ids.rendang)).toMatchObject({
+      baselineQty: 40,
+      adjustedQty: 40,
+      reason: null,
+      model: "baseline",
+    });
+  });
+
   it("calls the LLM with weather context when rain triggers on a non-holiday", async () => {
     // Business date 2027-01-21 (Thursday) -> target 2027-01-22 (Friday, non-holiday).
     // Reuses 2027-01-01 and 2027-01-08 sales inserted above (nasi avg 85, rendang avg 32).
