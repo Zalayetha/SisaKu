@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { CompletionModel } from "@anvia/core";
-import { llmJudge, type EvalMetric } from "@anvia/core/evals";
+import { EvalOutcome, llmJudge, type EvalMetric } from "@anvia/core/evals";
 import * as z from "zod";
 
 /**
@@ -107,6 +107,10 @@ export function claimJudgeMetric<Input, Output>({
     ...judge,
     // `llmJudge` writes no comment, and Lens and the terminal show a score's comment.
     async evaluate(args) {
+      // Nothing written, nothing to judge: a judge given no text may judge the data instead.
+      if (select(args.output).text.trim() === "") {
+        return EvalOutcome.pass({ claims: [] }, { comment: "no text to check" });
+      }
       const outcome = await judge.evaluate(args);
       if (outcome.outcome === "invalid" || !outcome.score) return outcome;
       return { ...outcome, comment: explainVerdict(outcome.score) };

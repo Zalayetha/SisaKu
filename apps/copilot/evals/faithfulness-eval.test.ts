@@ -237,6 +237,38 @@ describe.skipIf(!testDbUrl)("Report faithfulness eval", () => {
     );
   }, 120_000);
 
+  it("retries a writer that fails, as the pipeline's step retries do", async () => {
+    let failures = 0;
+    const report = await runFaithfulnessEval({
+      env,
+      writer: new WriterModel({
+        fail: (prompt) => prompt.startsWith("Adjust tomorrow") && failures++ === 0,
+      }),
+      judge: judge(),
+      cases: [REASON],
+    });
+
+    expect(failures).toBeGreaterThan(1);
+    expect(report.cases[0]).toMatchObject({ outcome: "pass", text: expect.any(String) });
+    expect(report.passed).toBe(true);
+  }, 120_000);
+
+  it("lets a reason quote the quantity its own adjustment set", async () => {
+    const report = await runFaithfulnessEval({
+      env,
+      writer: new WriterModel({
+        reason: (prompt) => {
+          const baseline = Number(/baseline_qty=([\d.]+)/.exec(prompt)![1]);
+          return `Eid al-Fitr: cut to ${Math.round(baseline * 0.7 * 10) / 10} portions.`;
+        },
+      }),
+      judge: judge(),
+      cases: [REASON],
+    });
+
+    expect(report.cases[0]).toMatchObject({ outcome: "pass", unmatched_numbers: [] });
+  }, 120_000);
+
   it("fails the run when the writer never answers a case", async () => {
     const report = await runFaithfulnessEval({
       env,

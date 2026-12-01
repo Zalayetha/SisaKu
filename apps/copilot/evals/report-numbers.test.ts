@@ -28,6 +28,18 @@ describe("numbersIn", () => {
     ).toEqual([20, 12, 7]);
   });
 
+  it("keeps a number after the verb may, and drops only the month May", () => {
+    expect(
+      numbersIn("sales may 30 portions lower; on May 4 it sold 9").map((n) => n.value),
+    ).toEqual([30, 9]);
+  });
+
+  it("reads every number of a list, and a decimal comma as two numbers, never skipping one", () => {
+    expect(numbersIn("sold 12,13,14; waste 2,7 kg").map((n) => n.value)).toEqual([
+      12, 13, 14, 2, 7,
+    ]);
+  });
+
   it("reads numbers that follow a letter, a currency or a sign", () => {
     expect(numbersIn("Rp15,000 lost, -30%, x2, the ke-3 day").map((n) => n.value)).toEqual([
       15000, 30, 2, 3,
@@ -69,5 +81,13 @@ describe("unmatchedNumbers", () => {
 
   it("does not round a source to a number with more precision than it has", () => {
     expect(unmatchedNumbers("3.63 kg", [{ waste_kg: 3.6 }])).toEqual(["3.63"]);
+  });
+
+  it("matches a written number to a negative source, as a fall", () => {
+    expect(unmatchedNumbers("sales fell 30%", [{ change_pct: -30 }])).toEqual([]);
+  });
+
+  it("accepts either rounding of a source exactly halfway", () => {
+    expect(unmatchedNumbers("3.2 kg and 3.3 kg; 1.01 kg", [{ a: 3.25 }, { b: 1.005 }])).toEqual([]);
   });
 });

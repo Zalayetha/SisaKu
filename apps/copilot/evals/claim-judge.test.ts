@@ -80,6 +80,26 @@ describe("claimJudgeMetric", () => {
     expect(request).toContain("qty_prepped");
   });
 
+  it("passes an empty text without asking the judge, since nothing was written", async () => {
+    const model = new JudgeModel(() => new Error("the judge must not be called"));
+    const metric = claimJudgeMetric<JudgedText, JudgedText>({ model, select: (output) => output });
+    const empty = { text: "  ", sources: judged.sources };
+
+    const outcome = await metric.evaluate({
+      suiteName: "report-faithfulness",
+      case: { id: "nyepi", input: empty },
+      output: empty,
+      signal: new AbortController().signal,
+    });
+
+    expect(outcome).toMatchObject({
+      outcome: "pass",
+      score: { claims: [] },
+      comment: "no text to check",
+    });
+    expect(model.requests).toHaveLength(0);
+  });
+
   it("passes a text that makes no claim", async () => {
     const { outcome } = await judge({ claims: [] });
 

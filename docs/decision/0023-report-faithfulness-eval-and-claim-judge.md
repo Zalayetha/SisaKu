@@ -15,12 +15,14 @@ What a report carries without any check is the text two agents write, pasted in 
 
 - `pnpm eval` gains a `report-faithfulness` dataset (`apps/copilot/evals/faithfulness-eval.ts`). Each case regenerates one piece of report text from the seeded mock data on the throwaway database (ADR 0016): 10 waste spikes that `findSpikes` flags (chosen to vary: before Ramadan, Ramadan desserts, Eid leftovers, perishables, late single items) run through `investigateSpike`, and the 10 held-out calendar outlet-days run through `forecastFor` (#63), whose stored reasons are checked once each.
 - The data a text must keep to is what its writer saw: the writer model is wrapped, and the sources are its last request's prompt and every tool result. Its instructions are shown to the judge too (the forecast adjustor's demand guidance is there), but are no source of numbers: rule numbers and call limits would excuse invented small numbers. Nothing is captured from production.
-- A case where the model wrote no text (an unexplained spike, or no adjustment that day) has nothing to check, and passes; an answer that failed to parse looks the same, so these cases are listed in the summary and the JSON (`no_text`).
+- A case where the model wrote no text (an unexplained spike, or no adjustment that day) has nothing to check, and passes without a judge call; an answer that failed to parse looks the same, so these cases are listed in the summary and the JSON (`no_text`).
 - The templated report around the text is not regenerated: `verifyReportNumbers` enforces it at runtime and has its own tests.
+- Like the pipeline's step retries, a writer that fails gets up to `STEP_ATTEMPTS` tries; only one that never answers makes its case invalid. A forecast case's sources also hold the quantities its own adjustment set, which a reason may quote.
+- The investigator runs without `search_knowledge` (no Qdrant in the eval), so evidence built on retrieved knowledge, citing `chunk_id` and `source_ref`, is not exercised.
 
 **Numbers, by code, 100% of cases**
 
-- `unmatchedNumbers` (`report-numbers.ts`) reads each quantity in the text, including one right after a letter or sign (`Rp15,000`, `-30%`, `x2`; thousands commas and `%` understood; dates, uuids and cited `chunk_id`/`source_ref` ignored) and looks for it among the numbers in the sources, rounded to the precision written; a percentage may also match a share times 100. A number the writer computed itself (a ratio, a difference) is unmatched, as the investigator's rule 4 asks. A case with any unmatched number fails, and the bar is every case.
+- `unmatchedNumbers` (`report-numbers.ts`) reads each quantity in the text, including one right after a letter, sign or comma (`Rp15,000`, `-30%`, `x2`, every number of a list; a decimal comma reads as two numbers rather than skipping one; thousands commas and `%` understood; dates, uuids and cited `chunk_id`/`source_ref` ignored, and "May" only when capitalised) and looks for it among the numbers in the sources: within half a unit of the precision written, sign ignored ("fell 30%" for -30); a percentage may also match a share times 100. A number the writer computed itself (a ratio, a difference) is unmatched, as the investigator's rule 4 asks. A case with any unmatched number fails, and the bar is every case.
 
 **Claims, by an LLM judge, 90% of all claims**
 

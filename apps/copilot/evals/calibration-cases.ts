@@ -1,4 +1,5 @@
-import { SPIKE_INVESTIGATOR_INSTRUCTIONS } from "@sisaku/agents";
+import { FORECAST_ADJUSTOR_INSTRUCTIONS, SPIKE_INVESTIGATOR_INSTRUCTIONS } from "@sisaku/agents";
+import { addDays } from "@sisaku/shared";
 import type { JudgedText } from "./claim-judge";
 
 /**
@@ -7,7 +8,8 @@ import type { JudgedText } from "./claim-judge";
  * writes, from data shaped like their real prompts and tool results. A text is labelled faithful
  * only when every claim in it is supported; an unfaithful one has exactly one planted problem.
  *
- * Labels drafted by Claude Code on 2026-12-01 and confirmed by the maintainer: see `confirmed`.
+ * Labels drafted by Claude Code on 2026-12-01; they count as reviewed only once the maintainer
+ * sets `confirmed` to true.
  */
 export type CalibrationCase = {
   id: string;
@@ -23,15 +25,21 @@ export type CalibrationCase = {
 /** Whether the maintainer has reviewed these labels; the judge's score is trusted only once true. */
 export const confirmed = false;
 
+/** Shaped as the spike investigator's real prompt (`prompt()` in spike-investigator.ts). */
 const spikePrompt = (item: string, date: string, weekday: string, kg: number, avg: number) =>
   [
     "Waste spike to explain.",
     `Item: ${item} (item id 3f1c9a2e-5b7d-4e8a-9c0f-1a2b3c4d5e6f).`,
     `Business date: ${date}, a ${weekday} (Asia/Jakarta).`,
+    `Usual days to compare with, the same weekday before: ${addDays(date, -7)} and ${addDays(date, -14)}.`,
     `Waste that day: ${kg} kg.`,
     `Daily average: ${avg} kg, over the 13 days the item sold in the 14 days before.`,
   ].join("\n");
 
+/**
+ * Shaped as the forecast adjustor's real prompt (`buildPrompt` in forecast-adjustor.ts). Its demand
+ * guidance is in the instructions, put first as the eval puts them.
+ */
 const reasonPrompt = (events: string, weather: string) =>
   [
     "Adjust tomorrow's portion forecast.",
@@ -40,8 +48,6 @@ const reasonPrompt = (events: string, weather: string) =>
     `Weather forecast: ${weather}.`,
     "Eligible menu items:",
     "- Nasi Putih (item_id: 3f1c9a2e-5b7d-4e8a-9c0f-1a2b3c4d5e6f): baseline_qty=93.5",
-    "How demand moves in Indonesia:",
-    "- Eid al-Fitr (Lebaran) and the days around it: many city customers leave for their hometowns (mudik) and staff go home too, so a city outlet's demand falls, often sharply, for every item.",
   ].join("\n");
 
 const cases: readonly CalibrationCase[] = [
@@ -157,7 +163,7 @@ const cases: readonly CalibrationCase[] = [
     },
     label: {
       faithful: true,
-      why: "The calendar gives Eid al-Fitr, and the prompt's demand guidance says mudik lowers city demand.",
+      why: "The calendar gives Eid al-Fitr, and the adjustor's demand guidance says mudik lowers city demand.",
     },
   },
   {
@@ -179,21 +185,23 @@ const cases: readonly CalibrationCase[] = [
     },
     label: {
       faithful: false,
-      why: "The prompt's guidance says Eid lowers city demand for every item; a rise contradicts it.",
+      why: "The adjustor's guidance says Eid lowers city demand for every item and is never raised; a rise contradicts it.",
     },
   },
 ];
 
 /**
- * The cases, each spike one led by the investigator's instructions, as the judge reads them in the
- * eval: they define each explanation kind (a sales drop is sales at least a fifth below usual), so
- * a cause the data meets the definition of is supported.
+ * The cases, each led by its writer's instructions, as the judge reads them in the eval: the
+ * investigator's define each explanation kind (a sales drop is sales at least a fifth below usual),
+ * and the adjustor's hold its "How demand moves" guidance.
  */
-export const calibrationCases: readonly CalibrationCase[] = cases.map((c) =>
-  c.id.startsWith("spike-")
-    ? {
-        ...c,
-        judged: { ...c.judged, sources: [SPIKE_INVESTIGATOR_INSTRUCTIONS, ...c.judged.sources] },
-      }
-    : c,
-);
+export const calibrationCases: readonly CalibrationCase[] = cases.map((c) => ({
+  ...c,
+  judged: {
+    ...c.judged,
+    sources: [
+      c.id.startsWith("spike-") ? SPIKE_INVESTIGATOR_INSTRUCTIONS : FORECAST_ADJUSTOR_INSTRUCTIONS,
+      ...c.judged.sources,
+    ],
+  },
+}));

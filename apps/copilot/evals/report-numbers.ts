@@ -7,27 +7,31 @@ export type WrittenNumber = {
   percent: boolean;
 };
 
-/** Text that holds digits but no quantity: ids, dates and cited knowledge chunks (ADR 0021). */
-/** Month names and their abbreviations, as whole words. */
+/** Month names and their abbreviations, as whole words; May apart, as it is also a verb. */
 const MONTHS =
   "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 const DAY = "\\d{1,2}(?:st|nd|rd|th)?";
 const YEAR = "(?:,?\\s+\\d{4}\\b)?";
+/** Text that holds digits but no quantity: ids, dates and cited knowledge chunks (ADR 0021). */
 const NOT_QUANTITIES = [
   /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,
   /\d{4}-\d{2}-\d{2}/g,
-  // "Feb 23", "May 4", "March 9th, 2026"
-  new RegExp(`\\b(?:${MONTHS}|may)\\b\\.?\\s+${DAY}\\b${YEAR}`, "gi"),
-  // "16 February"; not "20 may", which is more often a verb than May.
+  // "Feb 23", "March 9th, 2026"
+  new RegExp(`\\b(?:${MONTHS})\\b\\.?\\s+${DAY}\\b${YEAR}`, "gi"),
+  // "May 4" only capitalised: "sales may 30 portions lower" keeps its 30.
+  new RegExp(`\\bMay\\s+${DAY}\\b${YEAR}`, "g"),
+  // "16 February"
   new RegExp(`\\b${DAY}\\s+(?:${MONTHS})\\b\\.?${YEAR}`, "gi"),
   /\b(?:chunk_id|source_ref)\b[:=]?\s*[^\s,;)]+/gi,
 ];
 
 /**
  * A whole part with optional thousands commas, an optional decimal part, an optional `%`. It may
- * follow a letter or sign (`Rp15,000`, `-30%`, `x2`), only not another number's digits.
+ * follow a letter, sign or comma (`Rp15,000`, `-30%`, `x2`, each number of `12,13,14`), so no
+ * written digit goes unread: a decimal comma (`2,7`) reads as two numbers, and a wrong one fails.
+ * Thousands groups are taken whole by the match before, so they never start a number.
  */
-const NUMBER = /(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(\s?%)?/g;
+const NUMBER = /(?<![\d.])(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(\.\d+)?(\s?%)?/g;
 
 /** The quantities in `text`, in order: ids, dates and cited chunks left out. */
 export function numbersIn(text: string): WrittenNumber[] {
@@ -55,10 +59,14 @@ function sourceNumbers(source: unknown, into: number[] = []): number[] {
 
 const decimals = (written: string) => written.split(".")[1]?.length ?? 0;
 
-/** `source` rounded to the precision `written` has, compared with what was written. */
+/**
+ * Whether `source` rounds to what was written, at its precision: within half a unit of its last
+ * digit, so a source exactly halfway (3.25) matches either rounding (3.2 or 3.3). The sign is not
+ * compared: "fell 30%" is written for -30.
+ */
 function roundsTo(source: number, written: WrittenNumber): boolean {
-  const scale = 10 ** decimals(written.text.replaceAll(",", ""));
-  return Math.round(source * scale) / scale === written.value;
+  const unit = 10 ** -decimals(written.text.replaceAll(",", ""));
+  return Math.abs(Math.abs(source) - written.value) <= unit / 2 + 1e-9;
 }
 
 /**

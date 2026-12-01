@@ -9,6 +9,7 @@ import {
 import { outlets } from "@sisaku/db";
 import { addDays } from "@sisaku/shared";
 import { findSpikes, forecastFor } from "@sisaku/worker";
+import { STEP_ATTEMPTS } from "@sisaku/worker/queue";
 import { confirmed } from "./calibration-cases";
 import { claimJudgeInfo, claimJudgeMetric, claimTally, type ClaimVerdict } from "./claim-judge";
 import type { EvalEnvironment } from "./environment";
@@ -227,7 +228,6 @@ export async function runFaithfulnessEval({
 
   async function target(input: FaithfulnessCase): Promise<FaithfulnessOutput> {
     const outlet = outletNamed(input.outlet);
-    const recorded = recording(writer);
     const output: { trace?: FaithfulnessOutput["trace"] } = {};
     const observability: AgentObservabilityOptions | undefined = lens
       ? {
@@ -248,58 +248,71 @@ export async function runFaithfulnessEval({
       },
     };
     const signal = AbortSignal.timeout(FAITHFULNESS_TIMEOUT_MS);
-    let text: string;
-    if (input.kind === "spike") {
-      const run = {
-        id: `eval-${input.id}`,
-        outletId: outlet.id,
-        location: outlet.location,
-        timezone: outlet.timezone,
-        businessDate: input.date,
-      };
-      const { spikes } = await findSpikes({ run, servers: env.servers });
-      const spike = spikes.find((s) => s.item_name === input.item);
-      if (!spike) throw new Error(`${input.id}: no waste spike for ${input.item} on ${input.date}`);
-      const explanation = await investigateSpike({
-        model: recorded.model,
-        servers: env.servers,
-        outletId: outlet.id,
-        timezone: outlet.timezone,
-        spike: { ...spike, business_date: input.date },
-        trace,
-        ...(observability ? { observability } : {}),
-        abortSignal: signal,
-      });
-      text = explanation.evidence?.trim() ?? "";
-    } else {
-      const { rows } = await forecastFor(
-        { model: recorded.model, log: () => undefined },
-        {
-          run: {
-            id: `eval-${input.id}`,
-            outletId: outlet.id,
-            location: outlet.location,
-            timezone: outlet.timezone,
-            businessDate: addDays(input.date, -1),
-          },
+    const run = {
+      id: `eval-${input.id}`,
+      outletId: outlet.id,
+      location: outlet.location,
+      timezone: outlet.timezone,
+      businessDate: input.kind === "spike" ? input.date : addDays(input.date, -1),
+    };
+    const spike =
+      input.kind === "spike"
+        ? (await findSpikes({ run, servers: env.servers })).spikes.find(
+            (s) => s.item_name === input.item,
+          )
+        : undefined;
+    if (input.kind === "spike" && !spike) {
+      throw new Error(`${input.id}: no waste spike for ${input.item} on ${input.date}`);
+    }
+
+    /** One attempt of the writer: its text, and any data it set itself that the text may quote. */
+    async function write(model: CompletionModel): Promise<{ text: string; own: string[] }> {
+      if (spike) {
+        const explanation = await investigateSpike({
+          model,
           servers: env.servers,
-          signal,
+          outletId: outlet.id,
+          timezone: outlet.timezone,
+          spike: { ...spike, business_date: input.date },
           trace,
           ...(observability ? { observability } : {}),
-        },
+          abortSignal: signal,
+        });
+        return { text: explanation.evidence?.trim() ?? "", own: [] };
+      }
+      const { rows } = await forecastFor(
+        { model, log: () => undefined },
+        { run, servers: env.servers, signal, trace, ...(observability ? { observability } : {}) },
       );
+      const adjusted = rows.filter((r) => r.model !== "baseline" && r.reason);
       // The report shows one "Alasan" per item; the same reason is checked once.
-      const reasons = rows
-        .filter((r) => r.model !== "baseline" && r.reason)
-        .map((r) => r.reason!.trim());
-      text = [...new Set(reasons)].join("\n");
+      const reasons = [...new Set(adjusted.map((r) => r.reason!.trim()))];
+      return {
+        text: reasons.join("\n"),
+        // A reason may quote the quantity its adjustment set, which is in no prompt.
+        own: adjusted.map((r) => `Adjusted quantity: adjusted_qty=${r.adjustedQty}`),
+      };
     }
-    return {
-      text,
-      sources: recorded.sources(),
-      instructions: recorded.instructions(),
-      ...(output.trace ? { trace: output.trace } : {}),
-    };
+
+    // Like the pipeline, which retries a step STEP_ATTEMPTS times, a failed writer gets retries;
+    // only a writer that never answers makes the case invalid.
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= STEP_ATTEMPTS; attempt++) {
+      const recorded = recording(writer);
+      try {
+        const { text, own } = await write(recorded.model);
+        return {
+          text,
+          sources: [...recorded.sources(), ...own],
+          instructions: recorded.instructions(),
+          ...(output.trace ? { trace: output.trace } : {}),
+        };
+      } catch (error) {
+        lastError = error;
+        if (signal.aborted) break;
+      }
+    }
+    throw lastError;
   }
 
   // `exitCode` stays unset: Anvia's exit code fails on any failed case, ours follows the bars.
