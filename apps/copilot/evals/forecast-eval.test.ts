@@ -81,20 +81,40 @@ describe.skipIf(!testDbUrl)("Forecast eval", () => {
     expect(eid.adjustments[0]).toMatchObject({ reason: "Eid al-Fitr", actual: expect.any(Number) });
   }, 120_000);
 
-  it("stores plain baselines, as the step's fallback does, when every attempt fails", async () => {
-    const model = new ForecastModel(() => new Error("model down"));
+  it("scores the step's fallback for a day whose adjustment failed, as an invalid case", async () => {
+    // Every attempt fails on Eid at Warung Rina only.
+    const model = new ForecastModel(({ targetDate, items }) =>
+      targetDate === "2026-03-20" && items.some((i) => i.item_name === "Gado-gado")
+        ? new Error("model down")
+        : [],
+    );
 
     const report = await runForecastEval({ env, model });
 
     const failed = report.days.filter((d) => d.degraded);
-    expect(failed).toHaveLength(10);
-    expect(failed[0]).toMatchObject({ llm_called: false, attempts: STEP_ATTEMPTS });
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toMatchObject({
+      id: "warung-rina-2026-03-20",
+      outcome: "invalid",
+      reason: "the adjustment failed on every attempt: model down",
+      llm_called: false,
+      attempts: STEP_ATTEMPTS,
+    });
     expect(failed[0]!.errors).toHaveLength(STEP_ATTEMPTS);
-    expect(model.prompts).toHaveLength(10 * STEP_ATTEMPTS);
+    expect(report.cases).toEqual({ passed: 27, total: 28 });
     expect(report.overall.forecast_mape).toBe(report.overall.statistical_mape);
     expect(formatForecastText(report)).toContain(
-      "LLM adjustment failed on 10 outlet-day(s); plain baselines were scored",
+      "LLM adjustment failed on 1 outlet-day(s); plain baselines were scored",
     );
+  }, 120_000);
+
+  it("refuses to score a run where the model failed on every day it was asked about", async () => {
+    const model = new ForecastModel(() => new Error("400 Unknown model"));
+
+    await expect(runForecastEval({ env, model })).rejects.toThrow(
+      "The forecast adjustor failed on all 10 outlet-days it was asked about: 400 Unknown model",
+    );
+    expect(model.prompts).toHaveLength(10 * STEP_ATTEMPTS);
   }, 120_000);
 
   it("prints MAPE against the bar, the adjustment's effect and each item", async () => {

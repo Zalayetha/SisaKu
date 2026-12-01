@@ -101,7 +101,8 @@ const pct = (value: number | null) => (value === null ? "n/a" : `${(100 * value)
 /**
  * A day's forecast MAPE, the score Lens shows per case. It passes when the forecast did no worse
  * than the step's statistical baseline: the LLM adjustment did no harm. Days with no LLM call
- * always pass. The 15% bar is over the whole run, not here.
+ * always pass; a day whose adjustment failed every attempt is invalid. The 15% bar is over the
+ * whole run, not here.
  */
 export const forecastDayMetric = defineMetric<
   ForecastCaseInput,
@@ -114,6 +115,12 @@ export const forecastDayMetric = defineMetric<
   direction: "lower_is_better",
   dataType: "NUMERIC",
   evaluate({ output }) {
+    // Like a Copilot turn error: a model that never answered must not pass as a harmless day.
+    if (output.record.degraded) {
+      return EvalOutcome.invalid(
+        `the adjustment failed on every attempt: ${output.record.errors.at(-1) ?? "unknown error"}`,
+      );
+    }
     const day = mapes(output.item_days);
     const { forecast_mape: f, statistical_mape: s, last_week_mape: l } = day;
     if (f === null || s === null) return EvalOutcome.invalid("nothing sold that day");
@@ -367,6 +374,14 @@ export async function runForecastEval({
     if (r.output.record.llm_called) llmItemDays.push(...r.output.item_days);
   }
 
+  // A model that failed everywhere (a wrong model id, a bad key) measured nothing: setup error.
+  const asked = days.filter((d) => d.llm_called || d.degraded);
+  const failed = asked.filter((d) => d.degraded);
+  if (failed.length > 0 && failed.length === asked.length) {
+    throw new Error(
+      `The forecast adjustor failed on all ${failed.length} outlet-days it was asked about: ${failed[0]!.errors.at(-1) ?? "unknown error"}`,
+    );
+  }
   if (lensFailures > 0) {
     warn(`forecast: Lens failed ${lensFailures} time(s); scores are unaffected`);
   }
