@@ -1,5 +1,6 @@
 export * from "./analyze";
 export * from "./delivery";
+export * from "./failure-alert";
 export * from "./forecast";
 export * from "./ingest";
 export * from "./queue";

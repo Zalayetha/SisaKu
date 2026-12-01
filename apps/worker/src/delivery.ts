@@ -12,6 +12,13 @@ import { renderApprovalCard, type ApprovalCardAction } from "@sisaku/shared";
 import { Queue, Worker, type Job } from "bullmq";
 import { and, asc, eq, isNotNull } from "drizzle-orm";
 import * as z from "zod";
+import {
+  deliverFailedRunAlert,
+  FAILED_RUN_ALERT_JOB,
+  failedRunAlertJobData,
+  failedRunAlertJobId,
+  type FailedRunAlertJobData,
+} from "./failure-alert";
 import { finishedJobOptions, queueOptions, type PipelineRedis } from "./queue";
 import type { DailyBriefData } from "./report";
 import type { Db } from "./runs";
@@ -48,6 +55,7 @@ export type EnqueueReportDeliveriesInput = {
 
 export type ReportDeliveryQueue = {
   enqueueForRun(input: EnqueueReportDeliveriesInput): Promise<void>;
+  enqueueFailedRunAlert(runId: string): Promise<void>;
   close(): Promise<void>;
 };
 
@@ -391,13 +399,19 @@ export function createReportDeliveryQueue(options: {
         ),
       );
     },
+    async enqueueFailedRunAlert(runId) {
+      await queue.add(FAILED_RUN_ALERT_JOB, { runId } satisfies FailedRunAlertJobData, {
+        jobId: failedRunAlertJobId(runId),
+        delay: 0,
+      });
+    },
     async close() {
       await queue.close();
     },
   };
 }
 
-/** Creates the BullMQ worker that processes `report-delivery` jobs using the injected Telegram sender. */
+/** Creates the BullMQ worker that processes `report-delivery` and `failed-run-alert` jobs. */
 export function createReportDeliveryWorker(options: {
   readonly db: Db;
   readonly redis: PipelineRedis;
@@ -407,6 +421,21 @@ export function createReportDeliveryWorker(options: {
   const log = options.log ?? ((message, error) => console.error(message, error ?? ""));
 
   async function processJob(job: Job) {
+    if (job.name === FAILED_RUN_ALERT_JOB) {
+      const parsed = failedRunAlertJobData.safeParse(job.data);
+      if (!parsed.success) {
+        log(`Invalid failed-run-alert job ${job.id}: ${parsed.error.message}`);
+        return;
+      }
+      await deliverFailedRunAlert({
+        db: options.db,
+        runId: parsed.data.runId,
+        sender: options.sender,
+        log,
+      });
+      return;
+    }
+
     const parsed = reportDeliveryJobData.safeParse(job.data);
     if (!parsed.success) {
       log(`Invalid report-delivery job ${job.id}: ${parsed.error.message}`);

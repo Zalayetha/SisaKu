@@ -49,7 +49,7 @@ export type PipelineWorkerDeps = {
   schedule?: PipelineSchedule;
   /** Left out, runs are not traced. */
   lens?: PipelineLens;
-  /** Left out, succeeded report steps do not enqueue Telegram delivery jobs. */
+  /** Left out, succeeded report steps and failed runs do not enqueue Telegram jobs. */
   delivery?: ReportDeliveryQueue;
   /** How long after a worker dies its step is taken over, at most twice this. Tests shorten it. */
   stalledAfterMs?: number;
@@ -328,6 +328,15 @@ export function createPipelineWorker(deps: PipelineWorkerDeps) {
     if (!job?.finishedOn || !data) return;
     const { runId, step } = data;
     const done = recordFailure(db, data, error.message, attempts.get(job))
+      .then(async (transitioned) => {
+        if (transitioned && deps.delivery) {
+          await deps.delivery
+            .enqueueFailedRunAlert(runId)
+            .catch((failure: unknown) =>
+              log(`Could not enqueue failed-run alert for run ${runId}`, failure),
+            );
+        }
+      })
       .catch((failure: unknown) =>
         log(`Could not record the failure of ${step} in run ${runId}`, failure),
       )

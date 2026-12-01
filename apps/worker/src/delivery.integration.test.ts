@@ -11,11 +11,14 @@ import {
   createReportDeliveryQueue,
   createReportDeliveryWorker,
   defaultSteps,
+  failedRunAlertJobId,
+  PermanentError,
   queueOptions,
   REPORT_DELIVERY_QUEUE,
   type TelegramMessage,
   type TelegramSender,
 } from "./index";
+import { recordFailure } from "./records";
 import { testRedis, testRedisUrl } from "./testing/redis";
 import { readRun } from "./testing/runs";
 import { NO_ADJUSTMENTS_MODEL } from "./testing/steps";
@@ -211,6 +214,174 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Report Telegram delivery (integrat
       expect(delivered.some((d) => d.message.text.includes("Laporan Mingguan Pemilik"))).toBe(
         false,
       );
+    } finally {
+      await inspectQueue.close();
+      await pipelineWorker.stop();
+      await deliveryWorker.stop();
+      await deliveryQueue.close();
+    }
+  });
+
+  it("immediately delivers a sanitized Bahasa Indonesia alert to outlet managers when a pipeline run fails", async () => {
+    const delivered: Array<{ to: string; message: TelegramMessage }> = [];
+    const sender: TelegramSender = {
+      async send(to, message) {
+        delivered.push({ to, message });
+      },
+    };
+
+    const baseSteps = defaultSteps({ model: NO_ADJUSTMENTS_MODEL });
+    const failingSteps = {
+      ...baseSteps,
+      report: {
+        ...baseSteps.report,
+        run: async () => {
+          throw new PermanentError(
+            "postgres://admin:supersecret@db.internal:5432/sisaku failed\n    at query (/app/packages/db/src/index.ts:42:11)",
+          );
+        },
+      },
+    };
+
+    const deliveryQueue = createReportDeliveryQueue({ redis: redis.redis, retryDelayMs: 20 });
+    const deliveryWorker = createReportDeliveryWorker({ db, redis: redis.redis, sender });
+    const pipelineWorker = createPipelineWorker({
+      db,
+      servers: mcp.servers,
+      redis: redis.redis,
+      steps: failingSteps,
+      delivery: deliveryQueue,
+    });
+    const inspectQueue = new Queue(REPORT_DELIVERY_QUEUE, queueOptions(redis.redis));
+
+    try {
+      const { runId } = await runs.startManual({ outlet: ids.outletA, date: "2026-07-20" });
+
+      await expect
+        .poll(async () => (await readRun(db, runId)).run.status, { timeout: 10_000, interval: 50 })
+        .toBe("failed");
+
+      const alertJobId = failedRunAlertJobId(runId);
+      await expect
+        .poll(async () => inspectQueue.getJobState(alertJobId), { timeout: 10_000, interval: 50 })
+        .toBe("completed");
+
+      const alertJob = await inspectQueue.getJob(alertJobId);
+      expect(alertJob?.opts.delay ?? 0).toBe(0);
+
+      // Replaying recordFailure on an already-failed run must not report a second transition.
+      const replayed = await recordFailure(db, { runId, step: "report" }, "duplicate");
+      expect(replayed).toBe(false);
+
+      expect(delivered).toHaveLength(1);
+      expect(delivered[0]?.to).toBe("tg-mgr-a");
+      const text = delivered[0]?.message.text ?? "";
+      expect(text).toContain("2026-07-20");
+      expect(text).toContain("Laporan (report)");
+      expect(text).toContain("basis data");
+      expect(text).not.toContain("supersecret");
+      expect(text).not.toContain("postgres://");
+      expect(text).not.toContain("/app/packages/db");
+    } finally {
+      await inspectQueue.close();
+      await pipelineWorker.stop();
+      await deliveryWorker.stop();
+      await deliveryQueue.close();
+    }
+  });
+
+  it("does not enqueue a failed-run alert when a step degrades via fallback and the run succeeds", async () => {
+    const delivered: Array<{ to: string; message: TelegramMessage }> = [];
+    const sender: TelegramSender = {
+      async send(to, message) {
+        delivered.push({ to, message });
+      },
+    };
+
+    const baseSteps = defaultSteps({ model: NO_ADJUSTMENTS_MODEL });
+    const degradedSteps = {
+      ...baseSteps,
+      analyze: {
+        ...baseSteps.analyze,
+        run: async () => {
+          throw new PermanentError("Simulated analyze outage");
+        },
+      },
+    };
+
+    const deliveryQueue = createReportDeliveryQueue({ redis: redis.redis, retryDelayMs: 20 });
+    const deliveryWorker = createReportDeliveryWorker({ db, redis: redis.redis, sender });
+    const pipelineWorker = createPipelineWorker({
+      db,
+      servers: mcp.servers,
+      redis: redis.redis,
+      steps: degradedSteps,
+      delivery: deliveryQueue,
+    });
+    const inspectQueue = new Queue(REPORT_DELIVERY_QUEUE, queueOptions(redis.redis));
+
+    try {
+      const { runId } = await runs.startManual({ outlet: ids.outletA, date: "2026-07-21" });
+
+      await expect
+        .poll(async () => (await readRun(db, runId)).run.status, { timeout: 10_000, interval: 50 })
+        .toBe("succeeded");
+
+      const alertJob = await inspectQueue.getJob(failedRunAlertJobId(runId));
+      expect(alertJob).toBeUndefined();
+      expect(delivered.some((d) => d.message.text.includes("Pipeline Gagal"))).toBe(false);
+    } finally {
+      await inspectQueue.close();
+      await pipelineWorker.stop();
+      await deliveryWorker.stop();
+      await deliveryQueue.close();
+    }
+  });
+
+  it("completes the failed-run-alert job gracefully with a warning when TELEGRAM_BOT_TOKEN is unset", async () => {
+    const warnings: string[] = [];
+    const baseSteps = defaultSteps({ model: NO_ADJUSTMENTS_MODEL });
+    const failingSteps = {
+      ...baseSteps,
+      report: {
+        ...baseSteps.report,
+        run: async () => {
+          throw new PermanentError("Simulated report failure");
+        },
+      },
+    };
+
+    const deliveryQueue = createReportDeliveryQueue({ redis: redis.redis, retryDelayMs: 20 });
+    const deliveryWorker = createReportDeliveryWorker({
+      db,
+      redis: redis.redis,
+      sender: undefined,
+      log: (message) => warnings.push(message),
+    });
+    const pipelineWorker = createPipelineWorker({
+      db,
+      servers: mcp.servers,
+      redis: redis.redis,
+      steps: failingSteps,
+      delivery: deliveryQueue,
+    });
+    const inspectQueue = new Queue(REPORT_DELIVERY_QUEUE, queueOptions(redis.redis));
+
+    try {
+      const { runId } = await runs.startManual({ outlet: ids.outletA, date: "2026-07-22" });
+
+      await expect
+        .poll(async () => (await readRun(db, runId)).run.status, { timeout: 10_000, interval: 50 })
+        .toBe("failed");
+
+      await expect
+        .poll(async () => inspectQueue.getJobState(failedRunAlertJobId(runId)), {
+          timeout: 10_000,
+          interval: 50,
+        })
+        .toBe("completed");
+
+      expect(warnings.some((w) => w.includes("TELEGRAM_BOT_TOKEN"))).toBe(true);
     } finally {
       await inspectQueue.close();
       await pipelineWorker.stop();
