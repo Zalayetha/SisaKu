@@ -60,7 +60,7 @@ export type ItemDay = {
   readonly last_week: number;
 };
 
-type Mapes = {
+export type Mapes = {
   forecast_mape: number | null;
   statistical_mape: number | null;
   last_week_mape: number | null;
@@ -81,7 +81,8 @@ export type OverallScore = {
   skipped: number;
 };
 
-function mapes(days: readonly ItemDay[]): Mapes {
+/** MAPE of the forecast and both baselines over the given item-days. */
+export function mapes(days: readonly ItemDay[]): Mapes {
   const of = (predicted: (d: ItemDay) => number) =>
     mape(days.map((d) => ({ actual: d.actual, predicted: predicted(d) })));
   const forecast = of((d) => d.forecast);

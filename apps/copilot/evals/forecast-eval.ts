@@ -12,7 +12,7 @@ import { STEP_ATTEMPTS } from "@sisaku/worker/queue";
 import type { EvalEnvironment } from "./environment";
 import {
   FORECAST_BAR,
-  mape,
+  mapes,
   scoreForecasts,
   type ItemDay,
   type ItemScore,
@@ -32,7 +32,14 @@ export type ForecastDayRecord = {
   /** Every attempt failed, so the step's fallback (plain baselines) was scored. */
   degraded: boolean;
   errors: string[];
-  adjustments: { item_name: string; baseline_qty: number; adjusted_qty: number; reason: string }[];
+  /** Each LLM adjustment, with what actually sold that day. */
+  adjustments: {
+    item_name: string;
+    baseline_qty: number;
+    adjusted_qty: number;
+    actual: number;
+    reason: string;
+  }[];
 };
 
 /** The forecast and its statistical baseline over only the item-days the LLM was asked about. */
@@ -62,7 +69,7 @@ function datesBetween(from: string, to: string): string[] {
   return dates;
 }
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * Runs the Forecast step for each held-out day at every outlet, as the nightly run the evening
@@ -103,7 +110,8 @@ export async function runForecastEval({
       from: addDays(from, -7),
       to,
     });
-    const soldOn = new Map(sold.rows.map((r) => [`${r.item_id}|${r.date}`, r.qty_sold]));
+    const soldByKey = new Map(sold.rows.map((r) => [`${r.item_id}|${r.date}`, r.qty_sold]));
+    const soldOn = (itemId: string, day: string) => soldByKey.get(`${itemId}|${day}`) ?? 0;
 
     for (const date of dates) {
       const run = {
@@ -124,7 +132,7 @@ export async function runForecastEval({
             { run, servers: env.servers, signal: AbortSignal.timeout(FORECAST_TIMEOUT_MS) },
           );
         } catch (error) {
-          errors.push(message(error));
+          errors.push(errorMessage(error));
         }
       }
       const degraded = !result;
@@ -138,6 +146,7 @@ export async function runForecastEval({
             item_name,
             baseline_qty: row.baselineQty,
             adjusted_qty: row.adjustedQty,
+            actual: soldOn(row.itemId, date),
             reason: row.reason,
           });
         }
@@ -146,10 +155,10 @@ export async function runForecastEval({
           item_id: row.itemId,
           item_name,
           date,
-          actual: soldOn.get(`${row.itemId}|${date}`) ?? 0,
+          actual: soldOn(row.itemId, date),
           forecast: row.adjustedQty,
           statistical: row.baselineQty,
-          last_week: soldOn.get(`${row.itemId}|${addDays(date, -7)}`) ?? 0,
+          last_week: soldOn(row.itemId, addDays(date, -7)),
         };
         itemDays.push(itemDay);
         if (result.output.llm_called) llmItemDays.push(itemDay);
@@ -168,9 +177,7 @@ export async function runForecastEval({
   }
 
   const { items, overall } = scoreForecasts(itemDays);
-  const ofLlmDays = (predicted: (d: ItemDay) => number) =>
-    mape(llmItemDays.map((d) => ({ actual: d.actual, predicted: predicted(d) })));
-  const llmForecast = ofLlmDays((d) => d.forecast);
+  const llm = mapes(llmItemDays);
   return {
     name: "forecast",
     bar: FORECAST_BAR,
@@ -183,9 +190,9 @@ export async function runForecastEval({
       llmItemDays.length === 0
         ? null
         : {
-            forecast_mape: llmForecast.mape,
-            statistical_mape: ofLlmDays((d) => d.statistical).mape,
-            scored: llmForecast.scored,
+            forecast_mape: llm.forecast_mape,
+            statistical_mape: llm.statistical_mape,
+            scored: llm.scored,
           },
     items,
     days,

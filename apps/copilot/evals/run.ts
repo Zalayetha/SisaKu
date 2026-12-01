@@ -52,7 +52,8 @@ for (const name of names) {
 const copilotDatasets = DATASETS.filter((d) => names.includes(d.name));
 // The forecast eval has no cases to pick, so `--case` selects Copilot cases only.
 const runForecast = names.includes(FORECAST) && !values.case;
-if (copilotDatasets.length === 0 && !runForecast) fail("--case selects no forecast cases");
+if (copilotDatasets.length === 0 && !runForecast)
+  fail("--case selects Copilot cases only; the forecast dataset has none");
 const repeat = values.repeat === undefined ? 1 : Number(values.repeat);
 if (!Number.isInteger(repeat) || repeat < 1) fail("--repeat must be a whole number of 1 or more");
 

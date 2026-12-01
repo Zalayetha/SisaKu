@@ -76,7 +76,7 @@ describe.skipIf(!testDbUrl)("Forecast eval", () => {
     expect(report.llm_days!.forecast_mape!).toBeLessThan(report.llm_days!.statistical_mape!);
     const eid = report.days.find((d) => d.date === "2026-03-20" && d.outlet === "Warung Rina")!;
     expect(eid).toMatchObject({ llm_called: true, adjusted_count: 9, degraded: false });
-    expect(eid.adjustments[0]).toMatchObject({ reason: "Eid al-Fitr" });
+    expect(eid.adjustments[0]).toMatchObject({ reason: "Eid al-Fitr", actual: expect.any(Number) });
   }, 120_000);
 
   it("stores plain baselines, as the step's fallback does, when every attempt fails", async () => {
