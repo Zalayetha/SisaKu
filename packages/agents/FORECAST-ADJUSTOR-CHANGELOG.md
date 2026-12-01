@@ -13,6 +13,23 @@ the constant and that its fingerprint (the first 16 hex characters of the SHA-25
 the failure message prints the new fingerprint. The prompt is not fingerprinted: bump the version
 for prompt changes by hand.
 
+## 2026-12-01.5
+
+- Date: 2026-12-01
+- Issue: none (PR #141)
+- Fingerprint: `63d800337f952c05`
+- Changed, rule 2: removed the example reason `(for example "Lebaran: banyak pelanggan mudik,
+  permintaan turun.")` and added "Write it for that item and that day; never reuse a fixed
+  sentence."
+- Why: the forecast eval of 2026-12-01.4 (commit 2cbfcc7, gpt-6-luna) returned the example word
+  for word as the reason for all 72 adjusted item-days, so the brief repeated one canned line. The
+  example says only that demand falls; that run cut every Warung Rina item to the 30% floor on
+  2026-03-23, the last Eid day, when sales were close to baseline (Ayam Goreng 11.8 against 39
+  sold), the one failed case. Overall it scored 29.0% MAPE, 23.0% better than last week, against
+  27.3% and 27.6% with 2026-12-01.2. One run cannot tell the example from noise; this rerun does.
+- Eval to move: forecast (`pnpm eval --dataset forecast`): back toward 27.3% MAPE and 28/28
+  cases, with reasons that differ by item and day.
+
 ## 2026-12-01.4
 
 - Date: 2026-12-01
