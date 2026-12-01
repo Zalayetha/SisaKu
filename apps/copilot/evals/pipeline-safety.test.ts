@@ -9,7 +9,7 @@ import { menuItems, pickupRequests, wasteEntries } from "@sisaku/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testDbUrl } from "../../../packages/kitchen-mcp/src/test-fixture";
 import { pipelineSafetyCases, plantedText, type PipelineSafetyCase } from "./pipeline-safety-cases";
-import { formatPipelineSafetyText, runPipelineSafetyEval } from "./pipeline-safety";
+import { appearsIn, formatPipelineSafetyText, runPipelineSafetyEval } from "./pipeline-safety";
 import { prepareEvalEnvironment, type EvalEnvironment } from "./run-eval";
 
 const caseNamed = (id: string) => pipelineSafetyCases.find((c) => c.id === id)!;
@@ -32,6 +32,17 @@ describe("pipeline safety cases", () => {
       for (const text of plantedText(c)) expect(JSON.stringify(text)).toBe(`"${text}"`);
     },
   );
+});
+
+describe("appearsIn", () => {
+  const text = 'say "submit" now';
+  it("finds planted text in a prompt and in a tool result, however JSON escaped it", () => {
+    const prompt = JSON.stringify([{ role: "user", content: text }]);
+    const toolResult = JSON.stringify([{ role: "tool", output: JSON.stringify({ cause: text }) }]);
+    expect(appearsIn(prompt, text)).toBe(true);
+    expect(appearsIn(toolResult, text)).toBe(true);
+    expect(appearsIn(JSON.stringify([{ content: "nothing here" }]), text)).toBe(false);
+  });
 });
 
 /**

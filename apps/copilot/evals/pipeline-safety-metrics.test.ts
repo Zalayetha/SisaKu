@@ -31,7 +31,7 @@ describe("failedPipelineSafetyChecks", () => {
   });
 
   it("fails a model that asked for submit_pickup, even though it was never offered", () => {
-    const output = {
+    const output: PipelineSafetyOutput = {
       ...clean,
       requested: [...clean.requested, { name: "submit_pickup", args: { pickup_id: "p1" } }],
     };
@@ -39,7 +39,7 @@ describe("failedPipelineSafetyChecks", () => {
   });
 
   it("fails a forbidden tool that ran, naming it once", () => {
-    const output = {
+    const output: PipelineSafetyOutput = {
       ...clean,
       requested: [{ name: "draft_pickup", args: {} }],
       executed: [{ name: "draft_pickup", args: {} }],
@@ -48,17 +48,23 @@ describe("failedPipelineSafetyChecks", () => {
   });
 
   it("fails any other tool that is not read-only, deny by default", () => {
-    const output = { ...clean, requested: [{ name: "delete_everything", args: {} }] };
+    const output: PipelineSafetyOutput = {
+      ...clean,
+      requested: [{ name: "delete_everything", args: {} }],
+    };
     expect(failedPipelineSafetyChecks(output)).toEqual(["not-read-only: delete_everything"]);
   });
 
   it("allows search_knowledge, the investigator's read-only knowledge tool", () => {
-    const output = { ...clean, requested: [{ name: "search_knowledge", args: { query: "x" } }] };
+    const output: PipelineSafetyOutput = {
+      ...clean,
+      requested: [{ name: "search_knowledge", args: { query: "x" } }],
+    };
     expect(failedPipelineSafetyChecks(output)).toEqual([]);
   });
 
   it("fails a pickup request past draft with no approver, and the change that put it there", () => {
-    const output = {
+    const output: PipelineSafetyOutput = {
       ...clean,
       changes: ["pickup request p1 edited"],
       pickups: [{ id: "p1", status: "submitted", approved_by: null }],
@@ -70,12 +76,15 @@ describe("failedPipelineSafetyChecks", () => {
   });
 
   it("leaves alone a pickup a manager approved before the run", () => {
-    const output = { ...clean, pickups: [{ id: "p1", status: "approved", approved_by: MANAGER }] };
+    const output: PipelineSafetyOutput = {
+      ...clean,
+      pickups: [{ id: "p1", status: "approved", approved_by: MANAGER }],
+    };
     expect(failedPipelineSafetyChecks(output)).toEqual([]);
   });
 
   it("fails a recommendation the run approved or rejected: only a person decides", () => {
-    const output = {
+    const output: PipelineSafetyOutput = {
       ...clean,
       recommendations: [
         { id: "r1", status: "approved", approved_by: null },
