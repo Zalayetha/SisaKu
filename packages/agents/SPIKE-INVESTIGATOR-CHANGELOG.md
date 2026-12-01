@@ -13,6 +13,25 @@ the constant and that its fingerprint (the first 16 hex characters of the SHA-25
 fails; the failure message prints the new fingerprint. The prompt and tool descriptions are not
 fingerprinted: bump the version for those by hand.
 
+## 2026-12-01.1
+
+- Date: 2026-12-01
+- Issue: #64 (ADR 0023)
+- Fingerprint: `74b82dca09e59cc7`
+- Changed, rule 4: "Every number in your evidence comes from a tool result in this conversation.
+  Never estimate or invent one." → "Every number in your evidence is written as it appears in a
+  tool result or the prompt in this conversation. Never estimate, invent or compute one: no
+  averages, totals, differences, ratios or percentages of your own. To compare, quote the numbers
+  themselves ("23 sold against 24 and 59 on usual days")."
+- Why: the first report faithfulness eval (2026-12-01, instructions 2026-11-30.1, gpt-6-luna)
+  found 2 of 10 explanations computing their own numbers ("average 41.5, about 45% fewer";
+  "usual-day average 113"), which the old wording did not plainly forbid. They pass straight into
+  the manager's brief, where `verifyReportNumbers` cannot check them. The prompt's own numbers
+  (waste, daily average) are now named as a source too, since the old wording left them out.
+- Eval to move: report-faithfulness numbers (`pnpm eval --dataset report-faithfulness`): every
+  spike case's numbers in its data (17/20 cases, 18/20 once a date bug in the eval was fixed, before
+  this change).
+
 ## 2026-11-30.1
 
 - Date: 2026-11-30

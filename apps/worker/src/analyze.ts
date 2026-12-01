@@ -75,7 +75,10 @@ function totalsOf(group: QueryWasteOutput["groups"][number]) {
  * Reads the business date's waste through kitchen-mcp and flags waste spikes from fixed code, with
  * no LLM (ADR 0018). Every spike is left uninvestigated and unexplained.
  */
-async function findSpikes({ run, servers }: StepContext): Promise<AnalyzeOutput> {
+export async function findSpikes({
+  run,
+  servers,
+}: Pick<StepContext, "run" | "servers">): Promise<AnalyzeOutput> {
   const outlet_id = run.outletId;
   const date = run.businessDate;
   const wasteOn = (group_by: "item" | "cause") =>
