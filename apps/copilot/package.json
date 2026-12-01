@@ -28,6 +28,7 @@
     "@sisaku/impact-mcp": "workspace:*",
     "@sisaku/kitchen-mcp": "workspace:*",
     "@sisaku/mock-data": "workspace:*",
+    "@sisaku/worker": "workspace:*",
     "tsx": "^4.19.0"
   }
 }

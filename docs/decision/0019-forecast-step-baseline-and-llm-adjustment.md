@@ -37,4 +37,4 @@ Forecast is the third step of the nightly pipeline (ADR 0017, issue #36, spec #9
 - Normal dry nights make zero LLM calls, keeping nightly runs fast and inexpensive.
 - Established outlets with at least 2 matching weekdays make zero `get_prep_log` calls during Forecast; new outlets make at most 14 parallel `get_prep_log` calls without changing `kitchen-mcp`.
 - Downstream steps (`recommend`, `report`) read `low_confidence` and `forecast_id` from `pipeline_job_results` and read forecast quantities from `forecasts`, keeping a single source of truth.
-- Forecast quality against held-out mock sales (MAPE eval) remains a separate follow-up (#63).
+- Forecast quality against held-out mock sales is measured by the forecast eval in `pnpm eval` (#63, ADR 0016), which runs this step through `forecastFor`.

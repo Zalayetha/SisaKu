@@ -263,18 +263,21 @@ export type ForecastStepDeps = {
   readonly log?: (message: string, error?: unknown) => void;
 };
 
+/** A `forecasts` row as the step writes it: `adjusted_qty` is always set. */
+export type ForecastRow = typeof forecasts.$inferInsert & { adjustedQty: number };
+
 type ComputedBaselines = {
   readonly target_date: string;
   readonly calendar_events: ForecastCalendarEvent[];
   readonly items: ForecastItemSummary[];
   readonly baselineItems: ForecastBaselineItem[];
-  readonly rowsToInsert: (typeof forecasts.$inferInsert)[];
+  readonly rowsToInsert: ForecastRow[];
 };
 
 function saveForecastRows(
   onSave: StepContext["onSave"],
   runId: string,
-  rows: readonly (typeof forecasts.$inferInsert)[],
+  rows: readonly ForecastRow[],
 ): void {
   onSave(async (tx) => {
     await tx.delete(forecasts).where(eq(forecasts.runId, runId));
@@ -366,7 +369,7 @@ async function computeBaselines({
 
   const items: ForecastItemSummary[] = [];
   const baselineItems: ForecastBaselineItem[] = [];
-  const rowsToInsert: (typeof forecasts.$inferInsert)[] = [];
+  const rowsToInsert: ForecastRow[] = [];
 
   for (const item of menu.items) {
     const forecast_id = randomUUID();
@@ -410,105 +413,133 @@ async function computeBaselines({
   return { target_date, calendar_events, items, baselineItems, rowsToInsert };
 }
 
+/** What a forecast produced: the step's summary output and the `forecasts` rows to store. */
+export type ForecastResult = {
+  readonly output: ForecastOutput;
+  readonly rows: ForecastRow[];
+};
+
+/** What one forecast reads from: the run, its MCP servers, and the step's trace and time limit. */
+export type ForecastContext = Pick<StepContext, "run" | "servers"> &
+  Partial<Pick<StepContext, "trace" | "observability" | "signal">>;
+
 /**
- * The Forecast step: computes deterministic statistical baselines (4 matching weekdays of sales,
- * or 14-day prep-log fallback with `low_confidence: true` when fewer than 2 matching weekdays
- * exist), looks up tomorrow's Indonesian calendar and rain forecast, adjusts eligible baselines
- * with a single batch LLM call when calendar or rain triggers fire, persists rows to `forecasts`
- * via `onSave`, and returns summary metadata. When LLM errors or invalid outputs exhaust all
- * attempts, the fallback recomputes plain baselines with no LLM call and marks the step degraded
- * (ADR 0019).
+ * Forecasts the day after `run.businessDate` without saving anything: deterministic baselines,
+ * then a single LLM adjustment when calendar or rain triggers fire (ADR 0019). Throws when the
+ * adjustment fails or is invalid, so the step retries. The nightly step and the forecast eval
+ * (#63) both run this.
  */
-export function createForecastStep(deps: ForecastStepDeps): StepDefinition<ForecastOutput> {
+export async function forecastFor(
+  deps: ForecastStepDeps,
+  { run, servers, trace, observability, signal }: ForecastContext,
+): Promise<ForecastResult> {
   const log =
     deps.log ?? ((message: string, error?: unknown) => console.warn(message, error ?? ""));
-  return {
-    name: "forecast",
-    output: forecastOutput,
-    async run({ run, servers, trace, observability, signal, onSave }) {
-      const { target_date, calendar_events, items, baselineItems, rowsToInsert } =
-        await computeBaselines({ run, servers, defaultReason: null });
+  const { target_date, calendar_events, items, baselineItems, rowsToInsert } =
+    await computeBaselines({ run, servers, defaultReason: null });
 
-      if (items.length === 0) {
-        saveForecastRows(onSave, run.id, []);
-        return {
-          target_date,
-          weather: null,
-          calendar_events,
-          llm_called: false,
-          adjusted_count: 0,
-          items: [],
-        };
-      }
-
-      const weather = await fetchTomorrowWeather({
-        weatherServer: deps.weatherServer,
-        location: run.location,
-        timezone: run.timezone,
-        targetDate: target_date,
-        log,
-      });
-
-      const rainTriggered = weather.status === "ok" && weather.triggered === true;
-      const hasEligibleItems = baselineItems.some((item) => item.baseline_qty > 0);
-      const shouldCallLlm = (calendar_events.length > 0 || rainTriggered) && hasEligibleItems;
-
-      let llm_called = false;
-      let adjusted_count = 0;
-      if (shouldCallLlm) {
-        llm_called = true;
-        const adjustments = await adjustForecast({
-          model: deps.model,
-          targetDate: target_date,
-          timezone: run.timezone,
-          items: baselineItems,
-          calendarEvents: calendar_events,
-          weather,
-          trace,
-          observability,
-          abortSignal: signal,
-        });
-        for (const row of rowsToInsert) {
-          const adj = adjustments.get(row.itemId);
-          if (adj) {
-            row.adjustedQty = adj.adjusted_qty;
-            row.reason = adj.reason;
-            row.model = deps.model.modelId;
-            adjusted_count += 1;
-          }
-        }
-      }
-
-      saveForecastRows(onSave, run.id, rowsToInsert);
-
-      return {
-        target_date,
-        weather,
-        calendar_events,
-        llm_called,
-        adjusted_count,
-        items,
-      };
-    },
-    // No LLM or weather call here: recompute deterministic baselines from kitchen-mcp alone.
-    // Any kitchen-mcp error propagates so the step and pipeline run fail cleanly.
-    async fallback({ run, servers, onSave }) {
-      const { target_date, calendar_events, items, rowsToInsert } = await computeBaselines({
-        run,
-        servers,
-        defaultReason: FALLBACK_REASON,
-      });
-
-      saveForecastRows(onSave, run.id, rowsToInsert);
-
-      return {
+  if (items.length === 0) {
+    return {
+      output: {
         target_date,
         weather: null,
         calendar_events,
         llm_called: false,
         adjusted_count: 0,
-        items,
-      };
+        items: [],
+      },
+      rows: [],
+    };
+  }
+
+  const weather = await fetchTomorrowWeather({
+    weatherServer: deps.weatherServer,
+    location: run.location,
+    timezone: run.timezone,
+    targetDate: target_date,
+    log,
+  });
+
+  const rainTriggered = weather.status === "ok" && weather.triggered === true;
+  const hasEligibleItems = baselineItems.some((item) => item.baseline_qty > 0);
+  const shouldCallLlm = (calendar_events.length > 0 || rainTriggered) && hasEligibleItems;
+
+  let llm_called = false;
+  let adjusted_count = 0;
+  if (shouldCallLlm) {
+    llm_called = true;
+    const adjustments = await adjustForecast({
+      model: deps.model,
+      targetDate: target_date,
+      timezone: run.timezone,
+      items: baselineItems,
+      calendarEvents: calendar_events,
+      weather,
+      trace,
+      observability,
+      abortSignal: signal,
+    });
+    for (const row of rowsToInsert) {
+      const adj = adjustments.get(row.itemId);
+      if (adj) {
+        row.adjustedQty = adj.adjusted_qty;
+        row.reason = adj.reason;
+        row.model = deps.model.modelId;
+        adjusted_count += 1;
+      }
+    }
+  }
+
+  return {
+    output: { target_date, weather, calendar_events, llm_called, adjusted_count, items },
+    rows: rowsToInsert,
+  };
+}
+
+/**
+ * What the step stores once its attempts have run out: plain baselines with no LLM or weather
+ * call, each with `FALLBACK_REASON`. Any kitchen-mcp error propagates.
+ */
+export async function fallbackForecastFor({
+  run,
+  servers,
+}: Pick<StepContext, "run" | "servers">): Promise<ForecastResult> {
+  const { target_date, calendar_events, items, rowsToInsert } = await computeBaselines({
+    run,
+    servers,
+    defaultReason: FALLBACK_REASON,
+  });
+  return {
+    output: {
+      target_date,
+      weather: null,
+      calendar_events,
+      llm_called: false,
+      adjusted_count: 0,
+      items,
+    },
+    rows: rowsToInsert,
+  };
+}
+
+/**
+ * The Forecast step: runs `forecastFor`, persists its rows to `forecasts` via `onSave`, and
+ * returns the summary metadata. When LLM errors or invalid outputs exhaust all attempts, the
+ * fallback stores plain baselines with no LLM call and marks the step degraded (ADR 0019).
+ */
+export function createForecastStep(deps: ForecastStepDeps): StepDefinition<ForecastOutput> {
+  return {
+    name: "forecast",
+    output: forecastOutput,
+    async run({ onSave, ...context }) {
+      const { output, rows } = await forecastFor(deps, context);
+      saveForecastRows(onSave, context.run.id, rows);
+      return output;
+    },
+    async fallback({ run, servers, onSave }) {
+      const { output, rows } = await fallbackForecastFor({ run, servers });
+      saveForecastRows(onSave, run.id, rows);
+      return output;
     },
   };
 }

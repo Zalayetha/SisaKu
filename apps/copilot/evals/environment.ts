@@ -19,6 +19,8 @@ export type EvalEnvironment = {
   servers: readonly McpServer[];
   outlet: { id: string; name: string; timezone: string };
   telegramIdByRole: Readonly<Record<CopilotRole, string>>;
+  /** The mock data's held-out days, which the forecast eval scores (#63). */
+  heldOut: { from: string; to: string };
   close(): Promise<void>;
 };
 
@@ -40,7 +42,8 @@ export async function prepareEvalEnvironment(url: string): Promise<EvalEnvironme
       env: { ...process.env, DATABASE_URL: url },
     });
   }
-  await loadDataset(generateMockData(), { url });
+  const dataset = generateMockData();
+  await loadDataset(dataset, { url });
 
   const { db, pool } = createDb(url);
   // The mock data leaves emission factors alone; without them every CO₂e answer is 0.
@@ -91,6 +94,7 @@ export async function prepareEvalEnvironment(url: string): Promise<EvalEnvironme
       manager: telegramId("manager"),
       owner: telegramId("owner"),
     },
+    heldOut: { from: dataset.heldOutFrom, to: dataset.endDate },
     async close() {
       await mcp.close();
       await pool.end();
