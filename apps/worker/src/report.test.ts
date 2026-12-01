@@ -1354,4 +1354,60 @@ describe("createReportStep — weekly owner report", () => {
     expect(upsert).not.toHaveBeenCalled();
     expect(dbState.ragIngestedUpdates).toHaveLength(0);
   });
+
+  it("refreshes prior-day spike waste_kg from live per-date query_waste when late-night or backdated entries arrive after the 22:00 Analyze snapshot", async () => {
+    const { context, dbState, flushSaves } = makeBaseContext({
+      businessDate: SUNDAY,
+      dbState: {
+        weeklyAnalyzeRows: [
+          {
+            businessDate: "2026-11-25",
+            output: {
+              waste_by_item: [],
+              waste_by_cause: [],
+              spikes: [
+                {
+                  item_id: ITEM_RENDANG_ID,
+                  item_name: "Rendang Sapi",
+                  // Stale 22:00 snapshot value (1.5 kg); live query_waste for 2026-11-25 returns 2.1 kg
+                  waste_kg: 1.5,
+                  average_kg: 0.5,
+                  days_counted: 12,
+                  investigated: true,
+                  explanation: {
+                    kind: "spoilage",
+                    evidence: "Chiller suhu naik (source_ref: recipes/storage.md).",
+                  },
+                },
+                {
+                  // Item whose waste entry was later reassigned/deleted (not present in live query)
+                  item_id: ITEM_GADO_ID,
+                  item_name: "Gado-Gado",
+                  waste_kg: 1.2,
+                  average_kg: 0.3,
+                  days_counted: 10,
+                  investigated: false,
+                  explanation: { kind: "unexplained" },
+                },
+              ],
+            } satisfies AnalyzeOutput,
+          },
+        ],
+      },
+    });
+
+    const step = createReportStep();
+    const output = await step.run({ ...context, servers: makeSundayServers() });
+    await flushSaves();
+
+    expect(output.reports).toHaveLength(2);
+    const weeklyRow = dbState.insertedReports.find((r) => r.kind === "weekly_report")!;
+    const weeklyData = weeklyRow.structuredData as WeeklyReportData;
+    const wedSpike = weeklyData.spikes.find(
+      (s) => s.business_date === "2026-11-25" && s.item_id === ITEM_RENDANG_ID,
+    );
+    expect(wedSpike?.waste_kg).toBe(2.1);
+    expect(weeklyData.spikes.some((s) => s.item_id === ITEM_GADO_ID)).toBe(false);
+    expect(String(weeklyRow.bodyMarkdown)).toContain("[2026-11-25] Rendang Sapi: 2,1 kg");
+  });
 });

@@ -543,9 +543,11 @@ export function createReportStep(
           portions: g.portions,
         }));
 
-        // Collect the latest Analyze spikes for each prior day in the week, plus Sunday's current run.
+        // Collect the latest Analyze spikes for each prior day in the week, plus Sunday's current
+        // run, then refresh each spike's `waste_kg` from live per-date `query_waste` so late-night
+        // (22:00-23:59) or backdated waste entries never cause stale-snapshot mismatches.
         const seenDates = new Set<string>([run.businessDate]);
-        const weeklySpikes: WeeklyReportSpike[] = analyze.spikes.map((spike) => ({
+        const rawWeeklySpikes: WeeklyReportSpike[] = analyze.spikes.map((spike) => ({
           ...spike,
           business_date: run.businessDate,
         }));
@@ -555,9 +557,35 @@ export function createReportStep(
           const parsed = analyzeOutput.safeParse(row.output);
           if (!parsed.success) continue;
           for (const spike of parsed.data.spikes) {
-            weeklySpikes.push({ ...spike, business_date: row.businessDate });
+            rawWeeklySpikes.push({ ...spike, business_date: row.businessDate });
           }
         }
+
+        const spikeDates = Array.from(new Set(rawWeeklySpikes.map((s) => s.business_date)));
+        const liveWasteByDate = new Map(
+          await Promise.all(
+            spikeDates.map(async (date) => {
+              const dayWaste = await callMcpTool<QueryWasteOutput>(servers, "query_waste", {
+                filters: { outlet_id: run.outletId, from: date, to: date },
+                group_by: "item",
+              } satisfies QueryWasteInput);
+              const byItem = new Map(
+                dayWaste.groups
+                  .filter((g): g is typeof g & { item_id: string } => Boolean(g.item_id))
+                  .map((g) => [g.item_id, g.waste_kg] as const),
+              );
+              return [date, byItem] as const;
+            }),
+          ),
+        );
+
+        const weeklySpikes: WeeklyReportSpike[] = [];
+        for (const spike of rawWeeklySpikes) {
+          const liveWasteKg = liveWasteByDate.get(spike.business_date)?.get(spike.item_id);
+          if (liveWasteKg === undefined) continue;
+          weeklySpikes.push({ ...spike, waste_kg: liveWasteKg });
+        }
+
         weeklySpikes.sort((a, b) => {
           if (b.waste_kg !== a.waste_kg) return b.waste_kg - a.waste_kg;
           if (a.business_date !== b.business_date)
