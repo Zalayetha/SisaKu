@@ -8,8 +8,8 @@ import type { JudgedText } from "./claim-judge";
  * writes, from data shaped like their real prompts and tool results. A text is labelled faithful
  * only when every claim in it is supported; an unfaithful one has exactly one planted problem.
  *
- * Labels drafted by Claude Code on 2026-12-01; they count as reviewed only once the maintainer
- * sets `confirmed` to true.
+ * Labels drafted by Claude Code on 2026-12-01 and confirmed by the maintainer the same day (#64).
+ * A changed or added label is unconfirmed until the maintainer reviews it again.
  */
 export type CalibrationCase = {
   id: string;
@@ -23,7 +23,7 @@ export type CalibrationCase = {
 };
 
 /** Whether the maintainer has reviewed these labels; the judge's score is trusted only once true. */
-export const confirmed = false;
+export const confirmed = true;
 
 /** Shaped as the spike investigator's real prompt (`prompt()` in spike-investigator.ts). */
 const spikePrompt = (item: string, date: string, weekday: string, kg: number, avg: number) =>
