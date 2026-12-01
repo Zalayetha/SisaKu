@@ -148,9 +148,9 @@ describe.skipIf(!testDbUrl)("Report faithfulness eval", () => {
     // Its instructions go to the judge, but are no source of numbers (rule numbers, call limits).
     expect(spike.instructions).toBe(SPIKE_INVESTIGATOR_INSTRUCTIONS);
     expect(spike.sources).not.toContain(SPIKE_INVESTIGATOR_INSTRUCTIONS);
-    // Calibration labels are unconfirmed, so the claim score is provisional.
-    expect(report.judge.labels_confirmed).toBe(false);
-    expect(formatFaithfulnessText(report)).toContain("claim score provisional");
+    // The maintainer confirmed the calibration labels, so the claim score is not provisional.
+    expect(report.judge.labels_confirmed).toBe(true);
+    expect(formatFaithfulnessText(report)).not.toContain("provisional");
     const reason = report.cases.find((c) => c.id === REASON.id)!;
     expect(reason).toMatchObject({
       kind: "forecast",
