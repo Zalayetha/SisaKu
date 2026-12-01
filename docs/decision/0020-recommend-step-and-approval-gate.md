@@ -39,4 +39,4 @@ Recommend is the fourth step of the nightly pipeline (ADR 0017, issue #37, spec 
 - Established outlets make only 4 `get_prep_log` calls during Recommend (matching weekdays) and zero LLM calls.
 - Because `not_required` is distinct from `approved`, downstream reports and audits can always tell which prep quantities were explicitly approved by a person (`approved_by` is non-null on every `approved` and `rejected` row).
 - Because Recommend uses no LLM, no new agent instructions version or changelog entry is needed in `packages/agents`.
-- Proactive delivery of approval cards on Telegram waits for #39; until then, cards and tap handling are exercised through automated tests at the `createTurnHandler` seam.
+- Proactive delivery of approval cards on Telegram is now closed by #128 (ADR 0022): `renderApprovalCard` and its action-ID helpers live in `@sisaku/shared` so both Kitchen Copilot and the worker's separate delivery job share one implementation.

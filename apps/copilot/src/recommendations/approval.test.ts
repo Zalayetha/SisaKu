@@ -19,7 +19,11 @@ import {
   APPROVAL_ROLE_REQUIRED_TEXT,
   APPROVAL_WRONG_OUTLET_TEXT,
 } from "./actions";
-import { parseRecommendationActionId, recommendationActionId, renderApprovalCard } from "./card";
+import {
+  parseRecommendationActionId,
+  recommendationActionId,
+  renderApprovalCard,
+} from "@sisaku/shared";
 
 const TELEGRAM_MANAGER_A = "2001";
 const TELEGRAM_OWNER_A = "2002";

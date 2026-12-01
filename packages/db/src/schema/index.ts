@@ -66,6 +66,10 @@ export const REPORT_KINDS = ["daily_brief", "weekly_report"] as const;
 export type ReportKind = (typeof REPORT_KINDS)[number];
 export const reportKind = pgEnum("report_kind", REPORT_KINDS);
 
+export const REPORT_DELIVERY_STATUSES = ["pending", "sent", "skipped", "failed"] as const;
+export type ReportDeliveryStatus = (typeof REPORT_DELIVERY_STATUSES)[number];
+export const reportDeliveryStatus = pgEnum("report_delivery_status", REPORT_DELIVERY_STATUSES);
+
 /** `agent_runs.agent` of a pipeline run. */
 export const NIGHTLY_PIPELINE_AGENT = "nightly-pipeline";
 
@@ -310,5 +314,29 @@ export const reports = pgTable(
   (t) => [
     unique("reports_run_id_kind_unique").on(t.runId, t.kind),
     index("reports_outlet_kind_date_idx").on(t.outletId, t.kind, t.businessDate),
+  ],
+);
+
+/** Per-recipient delivery state for each persisted report, ensuring idempotent retries (ADR 0022). */
+export const reportDeliveries = pgTable(
+  "report_deliveries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reportId: uuid("report_id")
+      .notNull()
+      .references(() => reports.id, { onDelete: "cascade" }),
+    recipientUserId: uuid("recipient_user_id")
+      .notNull()
+      .references(() => users.id),
+    channel: text("channel").notNull().default("telegram"),
+    status: reportDeliveryStatus("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    error: text("error"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("report_deliveries_report_recipient_unique").on(t.reportId, t.recipientUserId),
+    index("report_deliveries_report_status_idx").on(t.reportId, t.status),
   ],
 );

@@ -29,7 +29,7 @@ Passing verification records `verified_at` on the `reports` row; any mismatch fa
 ### Persistence and idempotency
 
 - `reports` stores each verified report (`run_id`, `outlet_id`, `kind` in `daily_brief | weekly_report`, `business_date`, `period_start`, `period_end`, `body_markdown`, `body_text`, `structured_data`, `verified_at`, `rag_ingested_at`, `created_at`) with a unique constraint on `(run_id, kind)` so retried Report step attempts replace cleanly inside `onSave`.
-- `report_deliveries` (added in the delivery slice) tracks per-recipient delivery state with a unique constraint on `(report_id, recipient_user_id)` so retried delivery jobs skip already-`sent` recipients and never double-send.
+- `report_deliveries` (added in the delivery slice) tracks per-recipient delivery state with a unique constraint on `(report_id, recipient_user_id)` so retried delivery jobs skip already-`sent` recipients and never double-send. A recipient's row transitions to `sent` once the brief and any associated approval cards have been sent; if a transient error interrupts mid-fanout for a single recipient, retrying that recipient is at-least-once (safe because approval taps are idempotent per ADR 0020).
 
 ### Weekly report window and RAG ingestion
 

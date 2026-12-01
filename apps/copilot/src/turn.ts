@@ -22,7 +22,7 @@ import type { ChartRenderer } from "./charts/render";
 import type { ChatHistory } from "./history";
 import type { CopilotUser, Db, UserLookup } from "./users";
 import { handleRecommendationAction } from "./recommendations/actions";
-import { parseRecommendationActionId } from "./recommendations/card";
+import { parseRecommendationActionId } from "@sisaku/shared";
 import {
   handleWasteAction,
   isTypedSave,

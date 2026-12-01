@@ -1,6 +1,14 @@
-import type { Card } from "../waste/card";
-
 export type RecommendationDecision = "approved" | "rejected";
+
+export type ApprovalCardAction = {
+  readonly id: string;
+  readonly label: string;
+};
+
+export type ApprovalCard = {
+  readonly text: string;
+  readonly actions?: readonly ApprovalCardAction[];
+};
 
 export type ApprovalCardInput = {
   recommendationId: string;
@@ -42,8 +50,8 @@ export function parseRecommendationActionId(
   };
 }
 
-/** Renders one Bahasa Indonesia approval card with Setuju / Tolak inline actions (ADR 0020). */
-export function renderApprovalCard(input: ApprovalCardInput): Card {
+/** Renders one Bahasa Indonesia approval card with Setuju / Tolak inline actions (ADR 0020, ADR 0022). */
+export function renderApprovalCard(input: ApprovalCardInput): ApprovalCard {
   const changeText =
     input.changePct === null
       ? "baru"
@@ -69,7 +77,7 @@ export function renderApprovalCard(input: ApprovalCardInput): Card {
 }
 
 /** Renders the settled card text after a manager or owner approves or rejects (no buttons). */
-export function renderDecidedCard(input: DecidedCardInput): Card {
+export function renderDecidedCard(input: DecidedCardInput): ApprovalCard {
   const header =
     input.decision === "approved"
       ? `✅ Disetujui oleh ${input.deciderName}`
