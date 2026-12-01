@@ -29,7 +29,7 @@ const enumValues = async (pool: pg.Pool, typeName: string) =>
   ).rows.map((r) => r.enumlabel);
 
 it.skipIf(!url)(
-  "migrations apply, create 14 tables, and roll back",
+  "migrations apply, create 15 tables, and roll back",
   async () => {
     const pool = new pg.Pool({ connectionString: url });
     try {
@@ -45,6 +45,7 @@ it.skipIf(!url)(
         "pipeline_jobs",
         "prep_logs",
         "recommendations",
+        "report_deliveries",
         "reports",
         "sales",
         "users",
@@ -57,6 +58,12 @@ it.skipIf(!url)(
         "not_required",
       ]);
       expect(await enumValues(pool, "report_kind")).toEqual(["daily_brief", "weekly_report"]);
+      expect(await enumValues(pool, "report_delivery_status")).toEqual([
+        "pending",
+        "sent",
+        "skipped",
+        "failed",
+      ]);
       await expect(
         pool
           .query("insert into outlets(name) values ('x') returning id")
@@ -67,11 +74,16 @@ it.skipIf(!url)(
           ),
       ).rejects.toThrow();
       run("down");
-      expect(await tables(pool)).not.toContain("reports");
-      expect(await enumValues(pool, "report_kind")).toEqual([]);
+      expect(await tables(pool)).not.toContain("report_deliveries");
+      expect(await enumValues(pool, "report_delivery_status")).toEqual([]);
       run("up");
-      expect(await tables(pool)).toContain("reports");
-      expect(await enumValues(pool, "report_kind")).toEqual(["daily_brief", "weekly_report"]);
+      expect(await tables(pool)).toContain("report_deliveries");
+      expect(await enumValues(pool, "report_delivery_status")).toEqual([
+        "pending",
+        "sent",
+        "skipped",
+        "failed",
+      ]);
       run("reset");
       expect(await tables(pool)).toEqual([]);
       run("up");

@@ -5,6 +5,7 @@ import {
   pipelineJobs,
   PIPELINE_STEPS,
   recommendations,
+  reportDeliveries,
   reports,
 } from "@sisaku/db";
 import type { PipelineStep } from "@sisaku/db";
@@ -40,6 +41,7 @@ export async function expectStatus(
 }
 
 export async function deleteRuns(db: Db) {
+  await db.delete(reportDeliveries);
   await db.delete(reports);
   await db.delete(recommendations);
   await db.delete(forecasts);

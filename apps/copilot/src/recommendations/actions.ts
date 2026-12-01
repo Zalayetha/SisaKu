@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import type { CopilotUser, Db } from "../users";
 import type { Card } from "../waste/card";
 import { sendScore, type FeedbackScorer, type Log } from "../waste/feedback";
-import { renderDecidedCard, type RecommendationDecision } from "./card";
+import { renderDecidedCard, type RecommendationDecision } from "@sisaku/shared";
 
 export const APPROVAL_ROLE_REQUIRED_TEXT =
   "Hanya manajer atau pemilik outlet yang bisa menyetujui atau menolak rekomendasi prep.";

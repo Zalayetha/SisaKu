@@ -17,6 +17,7 @@
     "@sisaku/agents": "workspace:*",
     "@sisaku/db": "workspace:*",
     "@sisaku/rag": "workspace:*",
+    "@sisaku/shared": "workspace:*",
     "drizzle-orm": "^0.45.2",
     "vega": "6.4.0",
     "vega-lite": "6.5.0",
