@@ -32,9 +32,14 @@ Forecast is the third step of the nightly pipeline (ADR 0017, issue #36, spec #9
 - Malformed JSON, negative quantities, unknown/duplicate item IDs, edits to `0`-baseline items, or adjustments without a non-empty reason throw an ordinary error so BullMQ retries. After 4 failed attempts, the fallback recomputes deterministic baselines with no LLM, saves `adjusted_qty = baseline_qty`, `reason = "AI adjustment unavailable today"`, `model = "baseline"`, and marks the step `degraded` so the pipeline run continues.
 - The forecast adjustor agent has its own instructions version (`FORECAST_ADJUSTOR_INSTRUCTIONS_VERSION`), changelog (`FORECAST-ADJUSTOR-CHANGELOG.md`), and SHA-256 fingerprint test in `packages/agents`.
 
+**Since 2026-12-01 (#63): no Eid increase**
+
+- The first forecast eval found the adjustor raising demand over Eid al-Fitr, when mudik empties city outlets: the adjusted forecast did worse than the plain baseline (MAPE 55.9% against 46.7% on the item-days it adjusted). The instructions now say how demand moves over Eid, Ramadan and other holidays (version 2026-12-01.1), and the step drops any adjustment that raises an item's demand on a day in `DEMAND_FALLS_ON` (Eid al-Fitr), keeping its baseline. Decreases are kept. A dropped increase is logged and not counted in `adjusted_count`.
+- The same day, after the next run forecast 0 for every item at a Bandung outlet on Nyepi: the instructions say Nyepi is an ordinary holiday outside Bali, and the step raises any adjustment below `MIN_ADJUSTED_SHARE` (30%) of an item's baseline to that floor, keeping its reason, so no item that sells is forecast near zero (version 2026-12-01.3; in 2026-12-01.2 such a cut was dropped, which put a cut to 29% back at 100%). A raised cut is logged and still counted as adjusted. The pipeline has no notion of a closed outlet, so a Bali outlet closed on Nyepi still gets at least 30% of its baseline.
+
 ## Consequences
 
 - Normal dry nights make zero LLM calls, keeping nightly runs fast and inexpensive.
 - Established outlets with at least 2 matching weekdays make zero `get_prep_log` calls during Forecast; new outlets make at most 14 parallel `get_prep_log` calls without changing `kitchen-mcp`.
 - Downstream steps (`recommend`, `report`) read `low_confidence` and `forecast_id` from `pipeline_job_results` and read forecast quantities from `forecasts`, keeping a single source of truth.
-- Forecast quality against held-out mock sales (MAPE eval) remains a separate follow-up (#63).
+- Forecast quality against held-out mock sales is measured by the forecast eval in `pnpm eval` (#63, ADR 0016), which runs this step through `forecastFor`.

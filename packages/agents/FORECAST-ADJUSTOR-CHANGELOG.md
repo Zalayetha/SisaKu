@@ -13,6 +13,54 @@ the constant and that its fingerprint (the first 16 hex characters of the SHA-25
 the failure message prints the new fingerprint. The prompt is not fingerprinted: bump the version
 for prompt changes by hand.
 
+## 2026-12-01.3
+
+- Date: 2026-12-01
+- Issue: #63 (review of PR #136)
+- Fingerprint: `c6ec9969f645a0e1`
+- Changed: a cut below 30% of the baseline is now raised to 30% (it was dropped, keeping the
+  baseline), and the Nyepi line no longer says that outlets in Bali close: it says only that
+  Nyepi is an ordinary public holiday outside Bali.
+- Why: dropping a cut just below 30% put the forecast back at 100% of the baseline, further from
+  what the model meant than the floor. And the old Nyepi line invited a cut to zero for a Bali
+  outlet that the floor then refused: the pipeline has no notion of a closed outlet, and the
+  prompt does not give the outlet's location.
+- Eval to move: forecast (`pnpm eval --dataset forecast`): no change expected on the mock data
+  (no outlet is in Bali, and 2026-12-01.2 on gpt-6-luna made no cut below 30%); it should stay
+  above the 15% bar.
+
+## 2026-12-01.2
+
+- Date: 2026-12-01
+- Issue: #63
+- Fingerprint: `0eb09c8ed98dcac7`
+- Added: Nyepi closes only outlets in Bali and is an ordinary holiday elsewhere; never cut an item
+  below 30% of its baseline (the Forecast step drops such a cut in code, `MIN_ADJUSTED_SHARE`).
+- Why: the forecast eval on 2026-12-01.1 (gpt-5.6-luna, commit a7efb28) passed, 22.2% better than
+  last week (MAPE 29.3% against 37.7%; 35.2% against the baseline's 46.7% on the adjusted
+  item-days), but forecast 0 for all 9 items at Rumah Makan Sari Minang (Bandung) on Nyepi,
+  19 March, when 195 portions sold. Recommend would have advised cooking nothing.
+- Eval to move: forecast (`pnpm eval --dataset forecast`): no outlet-day forecast near zero, and
+  the 15% bar still met.
+
+## 2026-12-01.1
+
+- Date: 2026-12-01
+- Issue: #63
+- Fingerprint: `e28aeed51bfbbdf2`
+- Added: what the baseline is (the same weekday over the last 4 weeks, so a baseline taken in
+  Ramadan already reflects Ramadan), and how demand moves in Indonesia: over Eid al-Fitr, mudik
+  empties city outlets, so demand falls for every item and is never raised; in Ramadan, daytime
+  meals sell less and takjil desserts and drinks more; other holidays change little.
+- Why: the first forecast eval (2026-12-01, instructions 2026-11-28.1, gpt-5.6-luna) raised demand
+  in 28 of its 37 Eid adjustments ("Eid al-Fitr gatherings may increase demand…"), and raised
+  takjil desserts on the last day of Ramadan although the baseline was all Ramadan days. On the 90
+  item-days it adjusted, MAPE went from 46.7% (baseline) to 55.9%; overall the forecast was 2.7%
+  better than "same weekday last week" against a 15% bar. The Forecast step also now drops any Eid
+  increase in code (`DEMAND_FALLS_ON`), so this rule is backed by a guard.
+- Eval to move: forecast (`pnpm eval --dataset forecast`): MAPE on the LLM days below the
+  statistical baseline's, and overall at least 15% better than last week.
+
 ## 2026-11-28.1
 
 - Date: 2026-11-28

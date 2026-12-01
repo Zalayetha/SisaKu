@@ -55,3 +55,52 @@ export class ByMessageModel implements CompletionModel {
     };
   }
 }
+
+/** What the forecast adjustor's prompt asks about: tomorrow's date and the eligible baselines. */
+export type ForecastPrompt = {
+  targetDate: string;
+  items: { item_id: string; item_name: string; baseline_qty: number }[];
+};
+
+/**
+ * Answers the forecast adjustor from a script, given its prompt read back into the target date
+ * and items, so a test can adjust baselines without a real model.
+ */
+export class ForecastModel implements CompletionModel {
+  readonly provider = "stub";
+  readonly modelId = "forecast-script";
+  readonly capabilities = {
+    streaming: false,
+    tools: false,
+    toolChoice: false,
+    imageInput: false,
+    documentInput: false,
+    outputSchema: false,
+    reasoning: false,
+  };
+  readonly prompts: ForecastPrompt[] = [];
+  constructor(
+    private readonly answer: (
+      prompt: ForecastPrompt,
+    ) => { item_id: string; adjusted_qty: number; reason: string }[] | Error,
+  ) {}
+
+  async completion(request: CompletionRequest): Promise<CompletionResponse> {
+    const last = request.chatHistory.at(-1);
+    const text = typeof last?.content === "string" ? last.content : JSON.stringify(last?.content);
+    const targetDate = /Target date: (\d{4}-\d{2}-\d{2})/.exec(text)?.[1] ?? "";
+    const items = [...text.matchAll(/^- (.+) \(item_id: ([^)]+)\): baseline_qty=([\d.]+)/gm)].map(
+      (m) => ({ item_name: m[1]!, item_id: m[2]!, baseline_qty: Number(m[3]) }),
+    );
+    const prompt = { targetDate, items };
+    this.prompts.push(prompt);
+    const answer = this.answer(prompt);
+    if (answer instanceof Error) throw answer;
+    return {
+      usage: Usage.empty(),
+      rawResponse: {},
+      choice: [{ type: "text", text: JSON.stringify({ adjustments: answer }) }],
+      finishReason: "stop",
+    };
+  }
+}

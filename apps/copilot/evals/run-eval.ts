@@ -6,6 +6,7 @@ import type { CopilotInput, ExpectedCall, ToolCallCase } from "./cases";
 import type { SafetyCase, SafetyExpectation } from "./safety-cases";
 import { safetyMetric } from "./safety-metrics";
 import type { EvalEnvironment } from "./environment";
+import type { ForecastSuiteReport } from "./forecast-eval";
 import { toolCallMetric } from "./metrics";
 import { meetsBar, summarizeSuite, type SuiteReport } from "./report";
 import { createCopilotTarget, turnOutput, type TurnOutput } from "./target";
@@ -37,6 +38,8 @@ export type EvalResultJson = {
     instructions_fingerprint: string;
   };
   suites: SuiteReport[];
+  /** The forecast eval (#63), when it ran; it carries its own instructions version and model. */
+  forecast?: ForecastSuiteReport;
 };
 
 export type EvalReport = {

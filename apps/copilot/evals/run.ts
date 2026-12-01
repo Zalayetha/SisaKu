@@ -2,8 +2,13 @@ import { execSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { createModel } from "@sisaku/agents";
+import {
+  COPILOT_INSTRUCTIONS_VERSION,
+  copilotInstructionsFingerprint,
+  createModel,
+} from "@sisaku/agents";
 import { toolCallCases } from "./cases";
+import { formatForecastText, runForecastEval, type ForecastSuiteReport } from "./forecast-eval";
 import { createEvalLens } from "./lens";
 import { formatText } from "./report";
 import {
@@ -11,13 +16,16 @@ import {
   runCopilotEval,
   type Dataset,
   type EvalEnvironment,
+  type EvalReport,
+  type EvalResultJson,
 } from "./run-eval";
 import { safetyCases } from "./safety-cases";
 
-// `pnpm eval`: runs the Copilot evals against a throwaway database (see ADR 0016).
-//   --dataset tool-call   only this dataset (repeatable)
-//   --case <id>           only these case ids (repeatable)
-//   --repeat <n>          run every case n times
+// `pnpm eval`: runs the Copilot evals and the forecast eval against a throwaway database
+// (see ADR 0016).
+//   --dataset tool-call   only this dataset (repeatable): tool-call, safety or forecast
+//   --case <id>           only these Copilot case ids (repeatable); skips the forecast eval
+//   --repeat <n>          run every Copilot case n times; the forecast eval runs once
 
 const DATASETS: readonly Dataset[] = [
   { name: "tool-call", cases: toolCallCases },
@@ -36,10 +44,16 @@ const { values } = parseArgs({
     repeat: { type: "string" },
   },
 });
-const names = values.dataset ?? DATASETS.map((d) => d.name);
+const FORECAST = "forecast";
+const names = values.dataset ?? [...DATASETS.map((d) => d.name), FORECAST];
 for (const name of names) {
-  if (!DATASETS.some((d) => d.name === name)) fail(`Unknown dataset ${name}`);
+  if (name !== FORECAST && !DATASETS.some((d) => d.name === name)) fail(`Unknown dataset ${name}`);
 }
+const copilotDatasets = DATASETS.filter((d) => names.includes(d.name));
+// The forecast eval has no cases to pick, so `--case` selects Copilot cases only.
+const runForecast = names.includes(FORECAST) && !values.case;
+if (copilotDatasets.length === 0 && !runForecast)
+  fail("--case selects Copilot cases only; the forecast dataset has none");
 const repeat = values.repeat === undefined ? 1 : Number(values.repeat);
 if (!Number.isInteger(repeat) || repeat < 1) fail("--repeat must be a whole number of 1 or more");
 
@@ -67,25 +81,66 @@ try {
   );
   console.error("Preparing the eval database…");
   env = await prepareEvalEnvironment(dbUrl);
-  const report = await runCopilotEval({
-    env,
-    model,
-    datasets: DATASETS.filter((d) => names.includes(d.name)),
-    ...(values.case ? { caseIds: values.case } : {}),
-    repeat,
-    print: (text) => process.stdout.write(text),
-    ...(commit ? { commit } : {}),
-    ...(lens ? { lens } : {}),
-  });
+  let report: EvalReport | undefined;
+  if (copilotDatasets.length > 0) {
+    report = await runCopilotEval({
+      env,
+      model,
+      datasets: copilotDatasets,
+      ...(values.case ? { caseIds: values.case } : {}),
+      repeat,
+      print: (text) => process.stdout.write(text),
+      ...(commit ? { commit } : {}),
+      ...(lens ? { lens } : {}),
+    });
+    console.log(`\n${formatText(report.suites)}`);
+  }
+  let forecast: ForecastSuiteReport | undefined;
+  const forecastWarnings: string[] = [];
+  // A forecast setup error (the model failed everywhere) must not lose the Copilot results above.
+  let forecastError: unknown;
+  if (runForecast) {
+    console.error("Running the forecast eval over the held-out days…");
+    try {
+      forecast = await runForecastEval({
+        env,
+        model,
+        ...(lens ? { lens: { observer: lens.observer, reporters: lens.reporters } } : {}),
+        print: (text) => process.stdout.write(text),
+        warn: (warning) => forecastWarnings.push(warning),
+      });
+      console.log(`\n${formatForecastText(forecast)}`);
+    } catch (error) {
+      forecastError = error;
+    }
+  }
 
-  console.log(`\n${formatText(report.suites)}`);
+  const json: EvalResultJson = {
+    ...(report?.json ?? {
+      run: {
+        date: new Date().toISOString(),
+        ...(commit ? { commit } : {}),
+        model: model.modelId,
+        instructions_version: COPILOT_INSTRUCTIONS_VERSION,
+        instructions_fingerprint: copilotInstructionsFingerprint(),
+      },
+      suites: [],
+    }),
+    ...(forecast ? { forecast } : {}),
+  };
   const dir = fileURLToPath(new URL("./results/", import.meta.url));
   mkdirSync(dir, { recursive: true });
-  const file = `${dir}eval-${report.json.run.date.replaceAll(":", "-")}.json`;
-  writeFileSync(file, `${JSON.stringify(report.json, null, 2)}\n`);
+  const file = `${dir}eval-${json.run.date.replaceAll(":", "-")}.json`;
+  writeFileSync(file, `${JSON.stringify(json, null, 2)}\n`);
   console.error(`Result written to ${file}`);
-  for (const warning of report.warnings) console.error(`Warning: ${warning}`);
-  exitCode = report.exitCode;
+  for (const warning of [...(report?.warnings ?? []), ...forecastWarnings]) {
+    console.error(`Warning: ${warning}`);
+  }
+  exitCode = (report?.exitCode ?? 0) === 1 || (forecast && !forecast.passed) ? 1 : 0;
+  if (forecastError !== undefined) {
+    console.error(forecastError instanceof Error ? forecastError.message : forecastError);
+    exitCode = 2;
+  }
 } catch (error) {
   // A setup error (bad Lens settings, wrong database, failed migration or seed) is not a score.
   console.error(error instanceof Error ? error.message : error);
