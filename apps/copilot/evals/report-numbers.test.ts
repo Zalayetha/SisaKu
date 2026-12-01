@@ -14,6 +14,12 @@ describe("numbersIn", () => {
     ]);
   });
 
+  it("reads numbers that follow a letter, a currency or a sign", () => {
+    expect(numbersIn("Rp15,000 lost, -30%, x2, the ke-3 day").map((n) => n.value)).toEqual([
+      15000, 30, 2, 3,
+    ]);
+  });
+
   it("ignores dates, ids and cited chunks, which are not quantities", () => {
     expect(
       numbersIn(

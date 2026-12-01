@@ -9,16 +9,11 @@ import {
 import { outlets } from "@sisaku/db";
 import { addDays } from "@sisaku/shared";
 import { findSpikes, forecastFor } from "@sisaku/worker";
-import {
-  CLAIM_JUDGE_VERSION,
-  claimJudgeFingerprint,
-  claimJudgeMetric,
-  claimTally,
-  type ClaimVerdict,
-} from "./claim-judge";
+import { confirmed } from "./calibration-cases";
+import { claimJudgeInfo, claimJudgeMetric, claimTally, type ClaimVerdict } from "./claim-judge";
 import type { EvalEnvironment } from "./environment";
 import { faithfulnessCases, type FaithfulnessCase } from "./faithfulness-cases";
-import { capturingTrace } from "./forecast-eval";
+import { capturingTrace } from "./lens";
 import { unmatchedNumbers } from "./report-numbers";
 
 export const FAITHFULNESS_DATASET = "report-faithfulness";
@@ -36,8 +31,14 @@ const EPSILON = 1e-9;
 export type FaithfulnessOutput = {
   /** The model-written text the report would carry; empty when the model wrote none. */
   text: string;
-  /** The writer's instructions, prompt and tool results, as text: the data the text must keep to. */
+  /** The writer's prompt and tool results, as text: the data its numbers must come from. */
   sources: string[];
+  /**
+   * The writer's instructions. The judge reads them (the forecast adjustor's demand guidance is
+   * there), but they are no source of numbers: rule numbers and call limits would excuse invented
+   * small numbers.
+   */
+  instructions: string;
   trace?: { traceId: string; observationId?: string };
 };
 
@@ -52,6 +53,7 @@ export type FaithfulnessCaseRecord = {
   reason?: string;
   text: string;
   sources: string[];
+  instructions: string;
   unmatched_numbers: string[];
   claims: ClaimVerdict["claims"];
   trace_id?: string;
@@ -61,22 +63,31 @@ export type FaithfulnessReport = {
   name: typeof FAITHFULNESS_DATASET;
   /** The model that wrote the text, as the pipeline runs it (`LLM_MODEL_ID`). */
   writer_model: string;
-  judge: { model: string; instructions_version: string; instructions_fingerprint: string };
+  judge: ReturnType<typeof claimJudgeInfo> & {
+    /** Whether the maintainer confirmed the calibration labels; until then claims are provisional. */
+    labels_confirmed: boolean;
+  };
   /** The instructions versions of the agents whose text was checked. */
   writers: { spike_investigator: string; forecast_adjustor: string };
   /** Cases whose every number comes from their data. */
   numbers: { passed: number; total: number; bar: number; met: boolean };
   /** Supported claims over all claims, across every case. */
   claims: { supported: number; total: number; share: number; bar: number; met: boolean };
+  /**
+   * Cases where the model wrote no text (an unexplained spike, or no forecast adjustment), so
+   * nothing was checked. Not a failure, since that is a valid answer, but an answer that failed to
+   * parse looks the same, so they are listed.
+   */
+  no_text: string[];
   /** Both bars met, and no case invalid. */
   passed: boolean;
   cases: FaithfulnessCaseRecord[];
 };
 
-/** A request's text content: what the writer read. */
+/** A request's prompt and tool results: the data the writer read. */
 function requestSources(request: CompletionRequest | undefined): string[] {
   if (!request) return [];
-  const sources: string[] = request.instructions ? [request.instructions] : [];
+  const sources: string[] = [];
   for (const message of request.chatHistory) {
     if (message.role === "user") {
       sources.push(
@@ -112,7 +123,28 @@ function recording(model: CompletionModel) {
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
-  return { model: wrapped, sources: () => requestSources(seen.last) };
+  return {
+    model: wrapped,
+    sources: () => requestSources(seen.last),
+    instructions: () => seen.last?.instructions ?? "",
+  };
+}
+
+/** Why a case did not pass, from its two metrics; undefined when it passed. */
+function failureReason(
+  numbers: EvalOutcome<number> | undefined,
+  claims: EvalOutcome<ClaimVerdict> | undefined,
+  verdict: ClaimVerdict | undefined,
+): string | undefined {
+  const reasons: string[] = [];
+  if (numbers?.outcome === "invalid") reasons.push(numbers.reason);
+  else if (numbers?.outcome === "fail") reasons.push(numbers.comment ?? "numbers failed");
+  if (claims?.outcome === "invalid") reasons.push(claims.reason);
+  else if (claims?.outcome === "fail" && verdict) {
+    const unsupported = verdict.claims.filter((c) => !c.supported).map((c) => c.claim);
+    reasons.push(`unsupported: ${unsupported.join(" | ")}`);
+  }
+  return reasons.length > 0 ? reasons.join("; ") : undefined;
 }
 
 const numbersMetric = defineMetric<
@@ -258,6 +290,7 @@ export async function runFaithfulnessEval({
     return {
       text,
       sources: recorded.sources(),
+      instructions: recorded.instructions(),
       ...(output.trace ? { trace: output.trace } : {}),
     };
   }
@@ -271,7 +304,10 @@ export async function runFaithfulnessEval({
       numbersMetric,
       claimJudgeMetric<FaithfulnessCase, FaithfulnessOutput>({
         model: judge,
-        select: (o) => ({ text: o.text, sources: o.sources }),
+        select: (o) => ({
+          text: o.text,
+          sources: o.instructions ? [o.instructions, ...o.sources] : o.sources,
+        }),
       }),
     ],
     concurrency: FAITHFULNESS_CONCURRENCY,
@@ -302,22 +338,7 @@ export async function runFaithfulnessEval({
     const reason =
       r.targetStatus === "failed"
         ? `the writer did not answer: ${errorMessage(r.targetError)}`
-        : [numbers, claims]
-            .map((o) =>
-              o?.outcome === "invalid"
-                ? o.reason
-                : o?.outcome === "fail"
-                  ? (o.comment ??
-                    (o === claims && verdict
-                      ? `unsupported: ${verdict.claims
-                          .filter((c) => !c.supported)
-                          .map((c) => c.claim)
-                          .join(" | ")}`
-                      : "failed"))
-                  : undefined,
-            )
-            .filter((x) => x !== undefined)
-            .join("; ");
+        : failureReason(numbers, claims as EvalOutcome<ClaimVerdict> | undefined, verdict);
     records.push({
       id: r.case.id,
       kind: r.case.input.kind,
@@ -328,6 +349,7 @@ export async function runFaithfulnessEval({
       ...(reason ? { reason } : {}),
       text: r.output?.text ?? "",
       sources: r.output?.sources ?? [],
+      instructions: r.output?.instructions ?? "",
       unmatched_numbers: r.output ? unmatchedNumbers(r.output.text, r.output.sources) : [],
       claims: verdict?.claims ?? [],
       ...(r.output?.trace ? { trace_id: r.output.trace.traceId } : {}),
@@ -346,17 +368,14 @@ export async function runFaithfulnessEval({
   return {
     name: FAITHFULNESS_DATASET,
     writer_model: writer.modelId,
-    judge: {
-      model: judge.modelId,
-      instructions_version: CLAIM_JUDGE_VERSION,
-      instructions_fingerprint: claimJudgeFingerprint(),
-    },
+    judge: { ...claimJudgeInfo(judge), labels_confirmed: confirmed },
     writers: {
       spike_investigator: SPIKE_INVESTIGATOR_INSTRUCTIONS_VERSION,
       forecast_adjustor: FORECAST_ADJUSTOR_INSTRUCTIONS_VERSION,
     },
     numbers: { passed: numbersPassed, total: records.length, bar: NUMBERS_BAR, met: numbersMet },
     claims: { supported, total, share, bar: CLAIMS_BAR, met: claimsMet },
+    no_text: records.filter((c) => c.outcome !== "invalid" && c.text === "").map((c) => c.id),
     passed: numbersMet && claimsMet && records.every((c) => c.outcome !== "invalid"),
     cases: records,
   };
@@ -371,8 +390,13 @@ export function formatFaithfulnessText(report: FaithfulnessReport): string {
   const invalid = report.cases.filter((c) => c.outcome === "invalid").length;
   const lines = [
     `${report.name}: numbers ${numbers.passed}/${numbers.total} (${percent(numbers.passed / numbers.total)}), bar ${percent(numbers.bar)} → ${verdict(numbers.met)}; claims ${claims.supported}/${claims.total} (${percent(claims.share)}), bar ${percent(claims.bar)} → ${verdict(claims.met)}${invalid > 0 ? `; ${invalid} invalid case(s) → FAIL` : ""}`,
-    `  judge ${report.judge.model}, instructions ${report.judge.instructions_version} (${report.judge.instructions_fingerprint})`,
+    `  judge ${report.judge.model}, instructions ${report.judge.instructions_version} (${report.judge.instructions_fingerprint})${report.judge.labels_confirmed ? "" : "; calibration labels not yet confirmed, so the claim score provisional"}`,
   ];
+  if (report.no_text.length > 0) {
+    lines.push(
+      `  ${report.no_text.length} case(s) with no model text, so nothing checked: ${report.no_text.join(", ")}`,
+    );
+  }
   for (const c of report.cases) {
     if (c.outcome !== "pass") lines.push(`  ✗ ${c.id}: ${c.reason ?? c.outcome}`);
   }

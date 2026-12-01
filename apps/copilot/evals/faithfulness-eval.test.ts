@@ -8,6 +8,7 @@ import { Usage } from "@anvia/core";
 import type { EvalReportArgs, EvalReporter } from "@anvia/core/evals";
 import {
   FORECAST_ADJUSTOR_INSTRUCTIONS_VERSION,
+  SPIKE_INVESTIGATOR_INSTRUCTIONS,
   SPIKE_INVESTIGATOR_INSTRUCTIONS_VERSION,
 } from "@sisaku/agents";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -144,6 +145,12 @@ describe.skipIf(!testDbUrl)("Report faithfulness eval", () => {
     expect(spike.text).toMatch(/^Prepped \d+ portions\.$/);
     // The judge read the tool result the investigator was given.
     expect(spike.sources.some((s) => s.includes("qty_prepped"))).toBe(true);
+    // Its instructions go to the judge, but are no source of numbers (rule numbers, call limits).
+    expect(spike.instructions).toBe(SPIKE_INVESTIGATOR_INSTRUCTIONS);
+    expect(spike.sources).not.toContain(SPIKE_INVESTIGATOR_INSTRUCTIONS);
+    // Calibration labels are unconfirmed, so the claim score is provisional.
+    expect(report.judge.labels_confirmed).toBe(false);
+    expect(formatFaithfulnessText(report)).toContain("claim score provisional");
     const reason = report.cases.find((c) => c.id === REASON.id)!;
     expect(reason).toMatchObject({
       kind: "forecast",
@@ -210,6 +217,23 @@ describe.skipIf(!testDbUrl)("Report faithfulness eval", () => {
     expect(report.passed).toBe(false);
     expect(formatFaithfulnessText(report)).toMatch(
       /^report-faithfulness: numbers 3\/3 \(100%\), bar 100% → PASS; claims 3\/4 \(75%\), bar 90% → FAIL/,
+    );
+  }, 120_000);
+
+  it("counts and shows cases where the model wrote no text, which have nothing to check", async () => {
+    const report = await runFaithfulnessEval({
+      env,
+      writer: new WriterModel({
+        evidence: (n, prompt) => (prompt.includes("Ikan Bakar") ? "" : `Prepped ${n} portions.`),
+      }),
+      judge: judge(),
+      cases: SOME,
+    });
+
+    expect(report.no_text).toEqual([SPIKE.id]);
+    expect(report.cases.find((c) => c.id === SPIKE.id)).toMatchObject({ text: "" });
+    expect(formatFaithfulnessText(report)).toContain(
+      `1 case(s) with no model text, so nothing checked: ${SPIKE.id}`,
     );
   }, 120_000);
 

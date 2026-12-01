@@ -14,8 +14,11 @@ const NOT_QUANTITIES = [
   /\b(?:chunk_id|source_ref)\b[:=]?\s*[^\s,;)]+/gi,
 ];
 
-/** A whole part with optional thousands commas, an optional decimal part, an optional `%`. */
-const NUMBER = /(?<![\w.-])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(\s?%)?/g;
+/**
+ * A whole part with optional thousands commas, an optional decimal part, an optional `%`. It may
+ * follow a letter or sign (`Rp15,000`, `-30%`, `x2`), only not another number's digits.
+ */
+const NUMBER = /(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(\s?%)?/g;
 
 /** The quantities in `text`, in order: ids, dates and cited chunks left out. */
 export function numbersIn(text: string): WrittenNumber[] {
@@ -50,7 +53,7 @@ function roundsTo(source: number, written: WrittenNumber): boolean {
 }
 
 /**
- * The numbers in `text` that no source holds (ADR 0016, #64): each must equal a number in the
+ * The numbers in `text` that no source holds (ADR 0023, #64): each must equal a number in the
  * tool results or prompt the model saw, rounded to the precision written, or for a percentage, a
  * share times 100. A number the model computed itself (a ratio, a difference) is unmatched.
  */

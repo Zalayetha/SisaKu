@@ -2,8 +2,8 @@ import type { CompletionModel } from "@anvia/core";
 import { defineMetric, EvalOutcome, runEvalCli, type EvalReporter } from "@anvia/core/evals";
 import { calibrationCases, confirmed, type CalibrationCase } from "./calibration-cases";
 import {
-  CLAIM_JUDGE_VERSION,
-  claimJudgeFingerprint,
+  allSupported,
+  claimJudgeInfo,
   claimJudgeMetric,
   type ClaimVerdict,
   type JudgedText,
@@ -16,12 +16,14 @@ const EPSILON = 1e-9;
 const PRINT_MAX_LENGTH = 300;
 
 type Label = CalibrationCase["label"];
-type Verdict = "supported" | "unsupported" | "invalid";
+/** A whole text's verdict: every claim supported, or not. */
+type TextVerdict = "supported" | "unsupported";
 
 export type CalibrationCaseRecord = {
   id: string;
-  human: "supported" | "unsupported";
-  judge: Verdict;
+  human: TextVerdict;
+  /** `invalid` when the judge gave no verdict. */
+  judge: TextVerdict | "invalid";
   agreed: boolean;
   why: string;
   claims: ClaimVerdict["claims"];
@@ -30,7 +32,7 @@ export type CalibrationCaseRecord = {
 
 export type CalibrationReport = {
   name: typeof CALIBRATION_DATASET;
-  judge: { model: string; instructions_version: string; instructions_fingerprint: string };
+  judge: ReturnType<typeof claimJudgeInfo>;
   /** Whether the maintainer has reviewed the labels (`calibration-cases.ts`). */
   labels_confirmed: boolean;
   agreed: number;
@@ -94,10 +96,10 @@ export async function runJudgeCalibration({
     const label = r.case.expected!;
     const outcome = r.metrics[0]?.outcome;
     const verdict = verdicts.get(r.case.id);
-    const judged: Verdict =
+    const judged: CalibrationCaseRecord["judge"] =
       !verdict || outcome?.outcome === "invalid"
         ? "invalid"
-        : verdict.claims.every((c) => c.supported)
+        : allSupported(verdict)
           ? "supported"
           : "unsupported";
     return {
@@ -113,11 +115,7 @@ export async function runJudgeCalibration({
   const agreed = records.filter((r) => r.agreed).length;
   return {
     name: CALIBRATION_DATASET,
-    judge: {
-      model: judge.modelId,
-      instructions_version: CLAIM_JUDGE_VERSION,
-      instructions_fingerprint: claimJudgeFingerprint(),
-    },
+    judge: claimJudgeInfo(judge),
     labels_confirmed: confirmed,
     agreed,
     total: records.length,

@@ -12,6 +12,7 @@ import { addDays } from "@sisaku/shared";
 import { fallbackForecastFor, forecastFor, type ForecastResult } from "@sisaku/worker";
 import { STEP_ATTEMPTS } from "@sisaku/worker/queue";
 import type { EvalEnvironment } from "./environment";
+import { capturingTrace } from "./lens";
 import {
   FORECAST_BAR,
   mapes,
@@ -147,24 +148,6 @@ const kebab = (name: string) =>
     .replace(/^-|-$/g, "");
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-/** Forwards to Lens and keeps the trace of the run it started, so the case's score joins it. */
-export function capturingTrace(
-  inner: AgentObserver,
-  output: { trace?: ForecastDayOutput["trace"] },
-) {
-  const observer: AgentObserver = {
-    async startRun(args) {
-      const run = await inner.startRun(args);
-      if (run?.trace?.traceId) {
-        const { traceId, observationId } = run.trace;
-        output.trace = { traceId, ...(observationId ? { observationId } : {}) };
-      }
-      return run;
-    },
-  };
-  return observer;
-}
 
 export type ForecastEvalOptions = {
   env: EvalEnvironment;

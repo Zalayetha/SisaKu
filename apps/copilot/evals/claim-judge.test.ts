@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   CLAIM_JUDGE_INSTRUCTIONS,
+  CLAIM_JUDGE_VERSION,
+  claimJudgeFingerprint,
   claimJudgeMetric,
   claimTally,
   type ClaimVerdict,
@@ -24,6 +26,15 @@ async function judge(verdict: ClaimVerdict) {
   });
   return { model, outcome };
 }
+
+describe("claim judge version", () => {
+  it("is pinned to the fingerprint of its instructions and prompt, so an edit needs a bump", () => {
+    expect(
+      { version: CLAIM_JUDGE_VERSION, fingerprint: claimJudgeFingerprint() },
+      `The claim judge changed: bump CLAIM_JUDGE_VERSION, pin the new fingerprint here, and re-run judge-calibration (ADR 0023)`,
+    ).toEqual({ version: "2026-12-01.1", fingerprint: "510d9d8bae97a917" });
+  });
+});
 
 describe("claimJudgeMetric", () => {
   it("passes a text whose every claim the judge finds supported", async () => {

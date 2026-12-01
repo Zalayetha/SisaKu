@@ -19,9 +19,17 @@ Item names, dates and identifiers alone are not claims. If the text makes no fac
 
 Give each claim a short reason naming the data that supports it, or what is missing.`;
 
-/** The first 16 hex characters of the SHA-256 of the instructions, recorded with every result. */
+/**
+ * The first 16 hex characters of the SHA-256 of the instructions and the prompt template (the
+ * prompt with placeholders), recorded with every result: an edit to either changes it. A test pins
+ * it to `CLAIM_JUDGE_VERSION`.
+ */
 export function claimJudgeFingerprint(): string {
-  return createHash("sha256").update(CLAIM_JUDGE_INSTRUCTIONS).digest("hex").slice(0, 16);
+  const template = claimJudgePrompt({ text: "<text>", sources: ["<source>"] });
+  return createHash("sha256")
+    .update(`${CLAIM_JUDGE_INSTRUCTIONS}\n\n${template}`)
+    .digest("hex")
+    .slice(0, 16);
 }
 
 export const claimVerdict = z.object({
@@ -42,6 +50,18 @@ export type JudgedText = {
   /** Each tool result or prompt the writer saw, as text. */
   sources: readonly string[];
 };
+
+/** Whether the judge found every claim supported: a text with no claim is supported. */
+export const allSupported = (verdict: ClaimVerdict) => verdict.claims.every((c) => c.supported);
+
+/** What every result records about the judge (#64): its model, version and fingerprint. */
+export function claimJudgeInfo(model: CompletionModel) {
+  return {
+    model: model.modelId,
+    instructions_version: CLAIM_JUDGE_VERSION,
+    instructions_fingerprint: claimJudgeFingerprint(),
+  };
+}
 
 /** Supported claims and all claims in a verdict. */
 export function claimTally(verdict: ClaimVerdict): { supported: number; total: number } {
@@ -81,6 +101,6 @@ export function claimJudgeMetric<Input, Output>({
     schema: claimVerdict,
     instructions: CLAIM_JUDGE_INSTRUCTIONS,
     prompt: ({ output }) => claimJudgePrompt(select(output)),
-    passes: (verdict) => verdict.claims.every((c) => c.supported),
+    passes: allSupported,
   });
 }

@@ -1,4 +1,25 @@
+import type { AgentObserver } from "@anvia/core/observability";
 import { createLens } from "@sisaku/agents";
+
+/**
+ * Forwards an agent run to Lens and keeps the trace it started in `output`, so the eval case's
+ * score can be sent with that trace (the forecast and faithfulness evals).
+ */
+export function capturingTrace(
+  inner: AgentObserver,
+  output: { trace?: { traceId: string; observationId?: string } | undefined },
+): AgentObserver {
+  return {
+    async startRun(args) {
+      const run = await inner.startRun(args);
+      if (run?.trace?.traceId) {
+        const { traceId, observationId } = run.trace;
+        output.trace = { traceId, ...(observationId ? { observationId } : {}) };
+      }
+      return run;
+    },
+  };
+}
 
 const LENS_ENV = ["ANVIA_LENS_BASE_URL", "ANVIA_LENS_PUBLIC_KEY", "ANVIA_LENS_SECRET_KEY"];
 
