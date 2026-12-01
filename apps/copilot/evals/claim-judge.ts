@@ -1,0 +1,86 @@
+import { createHash } from "node:crypto";
+import type { CompletionModel } from "@anvia/core";
+import { llmJudge } from "@anvia/core/evals";
+import * as z from "zod";
+
+/**
+ * Version of the claim judge's instructions (#64). Bump it on every change to the instructions
+ * or the prompt, and re-run the calibration set (`judge-calibration.ts`) before trusting a score.
+ */
+export const CLAIM_JUDGE_VERSION = "2026-12-01.1";
+
+export const CLAIM_JUDGE_INSTRUCTIONS = `You check whether a short text written by an AI agent is supported by the data that agent was given. The text goes into a report for a commercial kitchen in Indonesia; the data is the tool results and prompt the agent saw.
+
+Split the text into atomic factual claims: one fact each (a quantity, a comparison, a cause, an event). For each claim decide whether the data supports it:
+- supported: the data states it, or it follows by plain reading of the data, such as comparing two numbers the data gives ("12 sold against 30 prepped, so most was left over").
+- not supported: the data does not state it, contradicts it, or it needs facts the data does not give (weather, events, customer behaviour, staff actions), or a number that is not in the data.
+Background rules that the data itself states (for example "How demand moves" guidance in the prompt) count as data. Hedged wording ("may", "likely") does not make an unsupported claim supported.
+Item names, dates and identifiers alone are not claims. If the text makes no factual claim, submit an empty list.
+
+Give each claim a short reason naming the data that supports it, or what is missing.`;
+
+/** The first 16 hex characters of the SHA-256 of the instructions, recorded with every result. */
+export function claimJudgeFingerprint(): string {
+  return createHash("sha256").update(CLAIM_JUDGE_INSTRUCTIONS).digest("hex").slice(0, 16);
+}
+
+export const claimVerdict = z.object({
+  claims: z.array(
+    z.object({
+      claim: z.string(),
+      supported: z.boolean(),
+      reason: z.string(),
+    }),
+  ),
+});
+
+export type ClaimVerdict = z.infer<typeof claimVerdict>;
+
+/** What the judge reads: the model-written text, and the data it was written from. */
+export type JudgedText = {
+  text: string;
+  /** Each tool result or prompt the writer saw, as text. */
+  sources: readonly string[];
+};
+
+/** Supported claims and all claims in a verdict. */
+export function claimTally(verdict: ClaimVerdict): { supported: number; total: number } {
+  return {
+    supported: verdict.claims.filter((c) => c.supported).length,
+    total: verdict.claims.length,
+  };
+}
+
+/** The judge's prompt for one text: the data first, then the text to check. */
+export function claimJudgePrompt({ text, sources }: JudgedText): string {
+  return [
+    "Data the agent was given:",
+    ...sources.map((source, i) => `--- source ${i + 1} ---\n${source}`),
+    "--- end of data ---",
+    "",
+    "Text to check:",
+    text,
+  ].join("\n");
+}
+
+/**
+ * Claim faithfulness (#64): an LLM judge splits a model-written text into claims and marks each
+ * supported or not by its data. A case passes when every claim is supported; its score is the
+ * verdict, so the run can count supported claims over all claims.
+ */
+export function claimJudgeMetric<Input, Output>({
+  model,
+  select,
+}: {
+  model: CompletionModel;
+  select: (output: Output) => JudgedText;
+}) {
+  return llmJudge<Input, Output, ClaimVerdict, unknown, "claims">({
+    name: "claims",
+    model,
+    schema: claimVerdict,
+    instructions: CLAIM_JUDGE_INSTRUCTIONS,
+    prompt: ({ output }) => claimJudgePrompt(select(output)),
+    passes: (verdict) => verdict.claims.every((c) => c.supported),
+  });
+}

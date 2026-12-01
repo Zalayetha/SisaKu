@@ -8,7 +8,19 @@ import {
   createModel,
 } from "@sisaku/agents";
 import { toolCallCases } from "./cases";
+import {
+  FAITHFULNESS_DATASET,
+  formatFaithfulnessText,
+  runFaithfulnessEval,
+  type FaithfulnessReport,
+} from "./faithfulness-eval";
 import { formatForecastText, runForecastEval, type ForecastSuiteReport } from "./forecast-eval";
+import {
+  CALIBRATION_DATASET,
+  formatCalibrationText,
+  runJudgeCalibration,
+  type CalibrationReport,
+} from "./judge-calibration";
 import { createEvalLens } from "./lens";
 import { formatText } from "./report";
 import {
@@ -21,11 +33,12 @@ import {
 } from "./run-eval";
 import { safetyCases } from "./safety-cases";
 
-// `pnpm eval`: runs the Copilot evals and the forecast eval against a throwaway database
-// (see ADR 0016).
-//   --dataset tool-call   only this dataset (repeatable): tool-call, safety or forecast
-//   --case <id>           only these Copilot case ids (repeatable); skips the forecast eval
-//   --repeat <n>          run every Copilot case n times; the forecast eval runs once
+// `pnpm eval`: runs the Copilot evals and the pipeline evals against a throwaway database
+// (see ADR 0016 and ADR 0023).
+//   --dataset tool-call   only this dataset (repeatable): tool-call, safety, forecast,
+//                         judge-calibration or report-faithfulness
+//   --case <id>           only these Copilot case ids (repeatable); skips the pipeline evals
+//   --repeat <n>          run every Copilot case n times; the pipeline evals run once
 
 const DATASETS: readonly Dataset[] = [
   { name: "tool-call", cases: toolCallCases },
@@ -45,15 +58,19 @@ const { values } = parseArgs({
   },
 });
 const FORECAST = "forecast";
-const names = values.dataset ?? [...DATASETS.map((d) => d.name), FORECAST];
+/** Datasets with no `--case` selection or repeats: they run once, whole. */
+const PIPELINE_DATASETS = [FORECAST, CALIBRATION_DATASET, FAITHFULNESS_DATASET];
+const names = values.dataset ?? [...DATASETS.map((d) => d.name), ...PIPELINE_DATASETS];
 for (const name of names) {
-  if (name !== FORECAST && !DATASETS.some((d) => d.name === name)) fail(`Unknown dataset ${name}`);
+  if (!PIPELINE_DATASETS.includes(name) && !DATASETS.some((d) => d.name === name)) {
+    fail(`Unknown dataset ${name}`);
+  }
 }
 const copilotDatasets = DATASETS.filter((d) => names.includes(d.name));
-// The forecast eval has no cases to pick, so `--case` selects Copilot cases only.
-const runForecast = names.includes(FORECAST) && !values.case;
-if (copilotDatasets.length === 0 && !runForecast)
-  fail("--case selects Copilot cases only; the forecast dataset has none");
+// `--case` selects Copilot cases only, so it skips the pipeline evals.
+const selected = new Set(values.case ? [] : names.filter((n) => PIPELINE_DATASETS.includes(n)));
+if (copilotDatasets.length === 0 && selected.size === 0)
+  fail("--case selects Copilot cases only; the pipeline datasets have none");
 const repeat = values.repeat === undefined ? 1 : Number(values.repeat);
 if (!Number.isInteger(repeat) || repeat < 1) fail("--repeat must be a whole number of 1 or more");
 
@@ -95,25 +112,55 @@ try {
     });
     console.log(`\n${formatText(report.suites)}`);
   }
-  let forecast: ForecastSuiteReport | undefined;
-  const forecastWarnings: string[] = [];
-  // A forecast setup error (the model failed everywhere) must not lose the Copilot results above.
-  let forecastError: unknown;
-  if (runForecast) {
-    console.error("Running the forecast eval over the held-out days…");
+  const extraWarnings: string[] = [];
+  // A setup error in one of these (the model failed everywhere) must not lose the results above.
+  const extraErrors: unknown[] = [];
+  const lensFor = lens ? { observer: lens.observer, reporters: lens.reporters } : undefined;
+  const shared = {
+    print: (text: string) => process.stdout.write(text),
+    warn: (warning: string) => extraWarnings.push(warning),
+  };
+  async function attempt<T>(label: string, work: () => Promise<T>): Promise<T | undefined> {
+    console.error(`Running the ${label}…`);
     try {
-      forecast = await runForecastEval({
-        env,
-        model,
-        ...(lens ? { lens: { observer: lens.observer, reporters: lens.reporters } } : {}),
-        print: (text) => process.stdout.write(text),
-        warn: (warning) => forecastWarnings.push(warning),
-      });
-      console.log(`\n${formatForecastText(forecast)}`);
+      return await work();
     } catch (error) {
-      forecastError = error;
+      extraErrors.push(error);
+      return undefined;
     }
   }
+  const forecast: ForecastSuiteReport | undefined = selected.has(FORECAST)
+    ? await attempt("forecast eval over the held-out days", async () => {
+        const result = await runForecastEval({ env: env!, model, lens: lensFor, ...shared });
+        console.log(`\n${formatForecastText(result)}`);
+        return result;
+      })
+    : undefined;
+  // The judge is the production model (`LLM_MODEL_ID`), as the maintainer chose on 2026-12-01.
+  const calibration: CalibrationReport | undefined = selected.has(CALIBRATION_DATASET)
+    ? await attempt("claim judge calibration", async () => {
+        const result = await runJudgeCalibration({
+          judge: model,
+          reporters: lens?.reporters ?? [],
+          print: shared.print,
+        });
+        console.log(`\n${formatCalibrationText(result)}`);
+        return result;
+      })
+    : undefined;
+  const faithfulness: FaithfulnessReport | undefined = selected.has(FAITHFULNESS_DATASET)
+    ? await attempt("report faithfulness eval", async () => {
+        const result = await runFaithfulnessEval({
+          env: env!,
+          writer: model,
+          judge: model,
+          lens: lensFor,
+          ...shared,
+        });
+        console.log(`\n${formatFaithfulnessText(result)}`);
+        return result;
+      })
+    : undefined;
 
   const json: EvalResultJson = {
     ...(report?.json ?? {
@@ -127,18 +174,25 @@ try {
       suites: [],
     }),
     ...(forecast ? { forecast } : {}),
+    ...(calibration ? { calibration } : {}),
+    ...(faithfulness ? { faithfulness } : {}),
   };
   const dir = fileURLToPath(new URL("./results/", import.meta.url));
   mkdirSync(dir, { recursive: true });
   const file = `${dir}eval-${json.run.date.replaceAll(":", "-")}.json`;
   writeFileSync(file, `${JSON.stringify(json, null, 2)}\n`);
   console.error(`Result written to ${file}`);
-  for (const warning of [...(report?.warnings ?? []), ...forecastWarnings]) {
+  for (const warning of [...(report?.warnings ?? []), ...extraWarnings]) {
     console.error(`Warning: ${warning}`);
   }
-  exitCode = (report?.exitCode ?? 0) === 1 || (forecast && !forecast.passed) ? 1 : 0;
-  if (forecastError !== undefined) {
-    console.error(forecastError instanceof Error ? forecastError.message : forecastError);
+  const failed =
+    (report?.exitCode ?? 0) === 1 ||
+    (forecast !== undefined && !forecast.passed) ||
+    (calibration !== undefined && !calibration.met) ||
+    (faithfulness !== undefined && !faithfulness.passed);
+  exitCode = failed ? 1 : 0;
+  for (const error of extraErrors) {
+    console.error(error instanceof Error ? error.message : error);
     exitCode = 2;
   }
 } catch (error) {

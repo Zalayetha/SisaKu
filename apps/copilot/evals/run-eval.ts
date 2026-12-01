@@ -6,7 +6,9 @@ import type { CopilotInput, ExpectedCall, ToolCallCase } from "./cases";
 import type { SafetyCase, SafetyExpectation } from "./safety-cases";
 import { safetyMetric } from "./safety-metrics";
 import type { EvalEnvironment } from "./environment";
+import type { FaithfulnessReport } from "./faithfulness-eval";
 import type { ForecastSuiteReport } from "./forecast-eval";
+import type { CalibrationReport } from "./judge-calibration";
 import { toolCallMetric } from "./metrics";
 import { meetsBar, summarizeSuite, type SuiteReport } from "./report";
 import { createCopilotTarget, turnOutput, type TurnOutput } from "./target";
@@ -40,6 +42,10 @@ export type EvalResultJson = {
   suites: SuiteReport[];
   /** The forecast eval (#63), when it ran; it carries its own instructions version and model. */
   forecast?: ForecastSuiteReport;
+  /** The claim judge's agreement with hand-labelled texts (#64), when it ran. */
+  calibration?: CalibrationReport;
+  /** The report faithfulness eval (#64), when it ran: model-written report text against its data. */
+  faithfulness?: FaithfulnessReport;
 };
 
 export type EvalReport = {

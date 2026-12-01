@@ -104,3 +104,44 @@ export class ForecastModel implements CompletionModel {
     };
   }
 }
+
+/**
+ * A claim judge from a script: answers each judging request with `answer(prompt)` as its submitted
+ * verdict, the way Anvia's `llmJudge` asks for it (a required `submit` tool call).
+ */
+export class JudgeModel implements CompletionModel {
+  readonly provider = "stub";
+  readonly modelId = "judge-script";
+  readonly capabilities = {
+    streaming: false,
+    tools: true,
+    toolChoice: true,
+    imageInput: false,
+    documentInput: false,
+    outputSchema: false,
+    reasoning: false,
+  };
+  readonly requests: CompletionRequest[] = [];
+  constructor(private readonly answer: (prompt: string) => JsonValue | Error) {}
+
+  async completion(request: CompletionRequest): Promise<CompletionResponse> {
+    this.requests.push(structuredClone(request));
+    const last = request.chatHistory.at(-1);
+    const prompt = typeof last?.content === "string" ? last.content : JSON.stringify(last?.content);
+    const answer = this.answer(prompt);
+    if (answer instanceof Error) throw answer;
+    return {
+      usage: Usage.empty(),
+      rawResponse: {},
+      choice: [
+        {
+          type: "tool-call",
+          toolCallId: `judge-${this.requests.length}`,
+          toolName: "submit",
+          input: answer,
+        },
+      ],
+      finishReason: "tool-calls",
+    };
+  }
+}

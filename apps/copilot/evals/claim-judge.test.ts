@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest";
+import {
+  CLAIM_JUDGE_INSTRUCTIONS,
+  claimJudgeMetric,
+  claimTally,
+  type ClaimVerdict,
+  type JudgedText,
+} from "./claim-judge";
+import { JudgeModel } from "./testing";
+
+const judged: JudgedText = {
+  text: "Sold 12 of 30 prepped, so most of it was left over; it rained all day.",
+  sources: ['get_sales: {"rows":[{"qty_sold":12}]}', 'get_prep_log: {"rows":[{"qty_prepped":30}]}'],
+};
+
+async function judge(verdict: ClaimVerdict) {
+  const model = new JudgeModel(() => verdict);
+  const metric = claimJudgeMetric<JudgedText, JudgedText>({ model, select: (output) => output });
+  const outcome = await metric.evaluate({
+    suiteName: "report-faithfulness",
+    case: { id: "spike-1", input: judged },
+    output: judged,
+    signal: new AbortController().signal,
+  });
+  return { model, outcome };
+}
+
+describe("claimJudgeMetric", () => {
+  it("passes a text whose every claim the judge finds supported", async () => {
+    const { outcome } = await judge({
+      claims: [
+        { claim: "12 of 30 prepped were sold", supported: true, reason: "both in the data" },
+        { claim: "most was left over", supported: true, reason: "18 of 30 unsold" },
+      ],
+    });
+
+    expect(outcome.outcome).toBe("pass");
+    expect(claimTally(outcome.score as ClaimVerdict)).toEqual({ supported: 2, total: 2 });
+  });
+
+  it("fails a text with an unsupported claim, and counts its claims", async () => {
+    const { outcome } = await judge({
+      claims: [
+        { claim: "12 of 30 prepped were sold", supported: true, reason: "both in the data" },
+        { claim: "most was left over", supported: true, reason: "18 of 30 unsold" },
+        { claim: "it rained all day", supported: false, reason: "no weather in the data" },
+      ],
+    });
+
+    expect(outcome.outcome).toBe("fail");
+    expect(claimTally(outcome.score as ClaimVerdict)).toEqual({ supported: 2, total: 3 });
+  });
+
+  it("shows the judge its instructions, the text and every source", async () => {
+    const { model } = await judge({ claims: [] });
+
+    const request = JSON.stringify(model.requests[0]);
+    expect(request).toContain(JSON.stringify(CLAIM_JUDGE_INSTRUCTIONS).slice(1, 80));
+    expect(request).toContain("it rained all day");
+    expect(request).toContain("qty_prepped");
+  });
+
+  it("passes a text that makes no claim", async () => {
+    const { outcome } = await judge({ claims: [] });
+
+    expect(outcome.outcome).toBe("pass");
+    expect(claimTally(outcome.score as ClaimVerdict)).toEqual({ supported: 0, total: 0 });
+  });
+});

@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import { numbersIn, unmatchedNumbers } from "./report-numbers";
+
+describe("numbersIn", () => {
+  it("reads the numbers of a sentence, with thousands separators and units", () => {
+    expect(
+      numbersIn("Sold 12 portions against 30 usual; 3.6 kg wasted, Rp 1,250,000 lost, down 40%."),
+    ).toEqual([
+      { value: 12, text: "12", percent: false },
+      { value: 30, text: "30", percent: false },
+      { value: 3.6, text: "3.6", percent: false },
+      { value: 1250000, text: "1,250,000", percent: false },
+      { value: 40, text: "40", percent: true },
+    ]);
+  });
+
+  it("ignores dates, ids and cited chunks, which are not quantities", () => {
+    expect(
+      numbersIn(
+        "On 2026-03-20 item 1f0c2a9e-7b3d-4c1e-9a55-0d6e2b8f4c21 sold 5 (chunk_id w12-3, source_ref report-2026-w11).",
+      ).map((n) => n.value),
+    ).toEqual([5]);
+  });
+});
+
+describe("unmatchedNumbers", () => {
+  const sources = [
+    '{"rows":[{"date":"2026-03-20","qty_sold":12,"qty_prepped":30}]}',
+    { groups: [{ cause: "over_prep", waste_kg: 3.625, cost_idr: 1250000 }] },
+    "Daily average: 0.429 kg, over the 13 days the item sold.",
+  ];
+
+  it("finds no unmatched number when each comes from a source, allowing for rounding", () => {
+    expect(
+      unmatchedNumbers("Prepped 30, sold 12, 3.6 kg over-prep vs 0.43 kg average.", sources),
+    ).toEqual([]);
+  });
+
+  it("returns each number no source holds", () => {
+    expect(unmatchedNumbers("Sold 12 of 40 prepped, 2.4x the average.", sources)).toEqual([
+      "40",
+      "2.4",
+    ]);
+  });
+
+  it("matches a percentage to a share in the sources", () => {
+    expect(unmatchedNumbers("Only 40% sold.", [{ share: 0.4 }])).toEqual([]);
+  });
+
+  it("does not round a source to a number with more precision than it has", () => {
+    expect(unmatchedNumbers("3.63 kg", [{ waste_kg: 3.6 }])).toEqual(["3.63"]);
+  });
+});

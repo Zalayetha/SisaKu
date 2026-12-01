@@ -149,7 +149,10 @@ const kebab = (name: string) =>
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Forwards to Lens and keeps the trace of the run it started, so the case's score joins it. */
-function capturingTrace(inner: AgentObserver, output: { trace?: ForecastDayOutput["trace"] }) {
+export function capturingTrace(
+  inner: AgentObserver,
+  output: { trace?: ForecastDayOutput["trace"] },
+) {
   const observer: AgentObserver = {
     async startRun(args) {
       const run = await inner.startRun(args);

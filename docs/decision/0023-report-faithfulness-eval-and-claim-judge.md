@@ -1,0 +1,45 @@
+# 0023: Report faithfulness eval and claim judge
+
+- Date: 2026-12-01
+- Status: accepted
+
+## Context
+
+#64 asks that every number in a daily brief or weekly report come from the data (100%), and that at least 90% of its claims be supported by it, with an LLM judge for claims, calibrated against hand-labelled reports. It was written when an LLM was expected to write the reports. Since ADR 0022 they are fixed-code templates, and `verifyReportNumbers` already checks every templated number against fresh database and MCP reads before a report is saved.
+
+What a report carries without any check is the text two agents write, pasted in verbatim: the spike investigator's evidence (ADR 0018, "Penjelasan") and the forecast adjustor's reasons (ADR 0019, "Alasan"). `verifyReportNumbers` strips both before it scans for numbers. The evidence carries numbers, and the investigator's rule 4 says each must come from a tool result, but nothing measured it. The scope was agreed with the maintainer on 2026-12-01.
+
+## Decision
+
+**What is checked**
+
+- `pnpm eval` gains a `report-faithfulness` dataset (`apps/copilot/evals/faithfulness-eval.ts`). Each case regenerates one piece of report text from the seeded mock data on the throwaway database (ADR 0016): 10 waste spikes that `findSpikes` flags (chosen to vary: before Ramadan, Ramadan desserts, Eid leftovers, perishables, late single items) run through `investigateSpike`, and the 10 held-out calendar outlet-days run through `forecastFor` (#63), whose stored reasons are checked once each.
+- The data a text must keep to is what its writer saw: the writer model is wrapped, and the sources are its last request's instructions, prompt and every tool result. Nothing is captured from production.
+- The templated report around the text is not regenerated: `verifyReportNumbers` enforces it at runtime and has its own tests.
+
+**Numbers, by code, 100% of cases**
+
+- `unmatchedNumbers` (`report-numbers.ts`) reads each quantity in the text (thousands commas and `%` understood; dates, uuids and cited `chunk_id`/`source_ref` ignored) and looks for it among the numbers in the sources, rounded to the precision written; a percentage may also match a share times 100. A number the writer computed itself (a ratio, a difference) is unmatched, as the investigator's rule 4 asks. A case with any unmatched number fails, and the bar is every case.
+
+**Claims, by an LLM judge, 90% of all claims**
+
+- The judge is Anvia's `llmJudge` with our own instructions (`claim-judge.ts`), not `faithfulness`, whose prompt lives inside Anvia: ours is versioned (`CLAIM_JUDGE_VERSION`) and fingerprinted, and both are recorded with every result. It splits the text into atomic claims and marks each supported or not by the sources, with a reason; background rules the prompt states (the adjustor's "How demand moves") count as data, hedging does not make a claim supported. The score is supported claims over all claims across the run; a case passes when all its claims are supported.
+- The judge is the production model (`LLM_MODEL_ID`), the maintainer's choice on 2026-12-01: simpler than a second model, at the risk of it grading its own model's text. The judge's model id is recorded beside the writer's.
+
+**Calibration before trust**
+
+- `judge-calibration` runs the judge over 10 hand-labelled texts (`calibration-cases.ts`): 5 faithful, 5 with one planted problem each (an invented number, a wrong comparison, an invented cause, invented weather, a contradicted direction), shaped like the agents' real prompts and tool results. The judge must agree with the human label on at least 90% of texts. Labels were drafted by Claude Code and are trusted once the maintainer confirms them (`confirmed` in that file); until then the summary calls the judge's score provisional.
+- A change to the judge's instructions or prompt bumps `CLAIM_JUDGE_VERSION`, and calibration is run again before its claim score is trusted.
+
+**Running and results**
+
+- Both datasets run once per `pnpm eval` (`--repeat` and `--case` are for Copilot cases) and can be picked with `--dataset report-faithfulness` and `--dataset judge-calibration`. Below a bar, or with an invalid case (a writer that never answered), the run exits 1; a setup error exits 2 after the JSON is written.
+- The JSON result gains `faithfulness` (writer and judge models, the judge's version and fingerprint, each writer's instructions version, both tallies, and every case's text, sources, unmatched numbers and judged claims) and `calibration` (agreement and every disagreement). With Lens, every case's `numbers` and `claims` scores, and each calibration text's `agrees` score, are sent as eval scores; writer runs are traced under `sisaku-copilot-eval` as for #63.
+
+## Consequences
+
+- The model-written parts of a report are measured for the first time, and the investigator's rule 4 has a check.
+- Each run costs up to about 70 model calls (10 investigations of up to 6 requests, 10 adjustor calls, 20 judge calls, 10 calibration calls); runs vary, so a single result is noisy.
+- The judge grades text written by its own model; if calibration or results suggest bias, a separate judge model is a small change (the judge is passed in).
+- The faithfulness eval does not run the Report step; a template change is covered by `verifyReportNumbers` and the report tests, not by this eval.
+- Like ADR 0022's verification, the number check reads digits only: a quantity written in words ("twice the average") passes it, and is left to the judge.

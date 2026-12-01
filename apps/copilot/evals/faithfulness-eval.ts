@@ -1,0 +1,380 @@
+import type { CompletionModel, CompletionRequest } from "@anvia/core";
+import { defineMetric, EvalOutcome, runEvalCli, type EvalReporter } from "@anvia/core/evals";
+import type { AgentObservabilityOptions, AgentObserver } from "@anvia/core/observability";
+import {
+  FORECAST_ADJUSTOR_INSTRUCTIONS_VERSION,
+  investigateSpike,
+  SPIKE_INVESTIGATOR_INSTRUCTIONS_VERSION,
+} from "@sisaku/agents";
+import { outlets } from "@sisaku/db";
+import { addDays } from "@sisaku/shared";
+import { findSpikes, forecastFor } from "@sisaku/worker";
+import {
+  CLAIM_JUDGE_VERSION,
+  claimJudgeFingerprint,
+  claimJudgeMetric,
+  claimTally,
+  type ClaimVerdict,
+} from "./claim-judge";
+import type { EvalEnvironment } from "./environment";
+import { faithfulnessCases, type FaithfulnessCase } from "./faithfulness-cases";
+import { capturingTrace } from "./forecast-eval";
+import { unmatchedNumbers } from "./report-numbers";
+
+export const FAITHFULNESS_DATASET = "report-faithfulness";
+/** Every number in model-written report text must come from its data (#64). */
+export const NUMBERS_BAR = 1;
+/** Supported claims over all claims (#64). */
+export const CLAIMS_BAR = 0.9;
+/** A spike investigation makes up to 6 model requests, then the judge one. */
+export const FAITHFULNESS_TIMEOUT_MS = 180_000;
+export const FAITHFULNESS_CONCURRENCY = 4;
+const PRINT_MAX_LENGTH = 300;
+const EPSILON = 1e-9;
+
+/** What a case's writer produced, and what it was given. */
+export type FaithfulnessOutput = {
+  /** The model-written text the report would carry; empty when the model wrote none. */
+  text: string;
+  /** The writer's instructions, prompt and tool results, as text: the data the text must keep to. */
+  sources: string[];
+  trace?: { traceId: string; observationId?: string };
+};
+
+/** One case as the JSON result keeps it. */
+export type FaithfulnessCaseRecord = {
+  id: string;
+  kind: FaithfulnessCase["kind"];
+  outlet: string;
+  date: string;
+  item?: string;
+  outcome: "pass" | "fail" | "invalid";
+  reason?: string;
+  text: string;
+  sources: string[];
+  unmatched_numbers: string[];
+  claims: ClaimVerdict["claims"];
+  trace_id?: string;
+};
+
+export type FaithfulnessReport = {
+  name: typeof FAITHFULNESS_DATASET;
+  /** The model that wrote the text, as the pipeline runs it (`LLM_MODEL_ID`). */
+  writer_model: string;
+  judge: { model: string; instructions_version: string; instructions_fingerprint: string };
+  /** The instructions versions of the agents whose text was checked. */
+  writers: { spike_investigator: string; forecast_adjustor: string };
+  /** Cases whose every number comes from their data. */
+  numbers: { passed: number; total: number; bar: number; met: boolean };
+  /** Supported claims over all claims, across every case. */
+  claims: { supported: number; total: number; share: number; bar: number; met: boolean };
+  /** Both bars met, and no case invalid. */
+  passed: boolean;
+  cases: FaithfulnessCaseRecord[];
+};
+
+/** A request's text content: what the writer read. */
+function requestSources(request: CompletionRequest | undefined): string[] {
+  if (!request) return [];
+  const sources: string[] = request.instructions ? [request.instructions] : [];
+  for (const message of request.chatHistory) {
+    if (message.role === "user") {
+      sources.push(
+        typeof message.content === "string" ? message.content : JSON.stringify(message.content),
+      );
+    } else if (message.role === "tool") {
+      for (const part of message.content) {
+        if (part.type !== "tool-result") continue;
+        const { output } = part;
+        const value =
+          output.type === "text" || output.type === "error-text"
+            ? output.value
+            : JSON.stringify("value" in output ? output.value : output);
+        sources.push(`${part.toolName} result: ${value}`);
+      }
+    }
+  }
+  return sources;
+}
+
+/** `model`, keeping its last request: its history holds every tool result the writer saw. */
+function recording(model: CompletionModel) {
+  const seen: { last?: CompletionRequest } = {};
+  const wrapped = new Proxy(model, {
+    get(target, property) {
+      if (property === "completion") {
+        return (request: CompletionRequest) => {
+          seen.last = request;
+          return target.completion(request);
+        };
+      }
+      const value: unknown = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { model: wrapped, sources: () => requestSources(seen.last) };
+}
+
+const numbersMetric = defineMetric<
+  FaithfulnessCase,
+  FaithfulnessOutput,
+  number,
+  unknown,
+  "numbers"
+>({
+  name: "numbers",
+  direction: "lower_is_better",
+  dataType: "NUMERIC",
+  evaluate({ output }) {
+    const unmatched = unmatchedNumbers(output.text, output.sources);
+    return unmatched.length === 0
+      ? EvalOutcome.pass(0)
+      : EvalOutcome.fail(unmatched.length, {
+          comment: `numbers not in its data: ${unmatched.join(", ")}`,
+        });
+  },
+});
+
+export type FaithfulnessEvalOptions = {
+  env: EvalEnvironment;
+  /** The model the pipeline's agents write with. */
+  writer: CompletionModel;
+  /** The model that judges claims. */
+  judge: CompletionModel;
+  /** Defaults to every case in `faithfulness-cases.ts`. */
+  cases?: readonly FaithfulnessCase[];
+  lens?:
+    | {
+        observer: AgentObserver;
+        reporters: readonly EvalReporter<FaithfulnessCase, FaithfulnessOutput, unknown>[];
+      }
+    | undefined;
+  print?: (text: string) => void;
+  warn?: (warning: string) => void;
+};
+
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * Report faithfulness (#64): regenerates the model-written text that reports carry verbatim, a
+ * spike investigator's evidence or a forecast adjustor's reasons, from the seeded mock data, then
+ * checks every number in it against the data the writer saw (code, 100% of cases) and has an LLM
+ * judge mark each claim supported or not (90% of all claims). The fixed-code report around that
+ * text is verified at runtime by `verifyReportNumbers` (ADR 0022).
+ */
+export async function runFaithfulnessEval({
+  env,
+  writer,
+  judge,
+  cases = faithfulnessCases,
+  lens,
+  print,
+  warn = () => undefined,
+}: FaithfulnessEvalOptions): Promise<FaithfulnessReport> {
+  const outletRows = await env.db
+    .select({
+      id: outlets.id,
+      name: outlets.name,
+      location: outlets.location,
+      timezone: outlets.timezone,
+    })
+    .from(outlets);
+  const outletNamed = (name: string) => {
+    const outlet = outletRows.find((o) => o.name === name);
+    if (!outlet) throw new Error(`${name} is not in the mock data`);
+    return outlet;
+  };
+  let lensFailures = 0;
+
+  async function target(input: FaithfulnessCase): Promise<FaithfulnessOutput> {
+    const outlet = outletNamed(input.outlet);
+    const recorded = recording(writer);
+    const output: { trace?: FaithfulnessOutput["trace"] } = {};
+    const observability: AgentObservabilityOptions | undefined = lens
+      ? {
+          observers: { lens: capturingTrace(lens.observer, output) },
+          primaryTrace: "lens",
+          errorPolicy: "ignore",
+          onObserverError: () => {
+            lensFailures++;
+          },
+        }
+      : undefined;
+    const trace = {
+      tags: ["eval", FAITHFULNESS_DATASET],
+      metadata: {
+        eval_dataset: FAITHFULNESS_DATASET,
+        eval_case: input.id,
+        model: writer.modelId,
+      },
+    };
+    const signal = AbortSignal.timeout(FAITHFULNESS_TIMEOUT_MS);
+    let text: string;
+    if (input.kind === "spike") {
+      const run = {
+        id: `eval-${input.id}`,
+        outletId: outlet.id,
+        location: outlet.location,
+        timezone: outlet.timezone,
+        businessDate: input.date,
+      };
+      const { spikes } = await findSpikes({ run, servers: env.servers });
+      const spike = spikes.find((s) => s.item_name === input.item);
+      if (!spike) throw new Error(`${input.id}: no waste spike for ${input.item} on ${input.date}`);
+      const explanation = await investigateSpike({
+        model: recorded.model,
+        servers: env.servers,
+        outletId: outlet.id,
+        timezone: outlet.timezone,
+        spike: { ...spike, business_date: input.date },
+        trace,
+        ...(observability ? { observability } : {}),
+        abortSignal: signal,
+      });
+      text = explanation.evidence?.trim() ?? "";
+    } else {
+      const { rows } = await forecastFor(
+        { model: recorded.model, log: () => undefined },
+        {
+          run: {
+            id: `eval-${input.id}`,
+            outletId: outlet.id,
+            location: outlet.location,
+            timezone: outlet.timezone,
+            businessDate: addDays(input.date, -1),
+          },
+          servers: env.servers,
+          signal,
+          trace,
+          ...(observability ? { observability } : {}),
+        },
+      );
+      // The report shows one "Alasan" per item; the same reason is checked once.
+      const reasons = rows
+        .filter((r) => r.model !== "baseline" && r.reason)
+        .map((r) => r.reason!.trim());
+      text = [...new Set(reasons)].join("\n");
+    }
+    return {
+      text,
+      sources: recorded.sources(),
+      ...(output.trace ? { trace: output.trace } : {}),
+    };
+  }
+
+  // `exitCode` stays unset: Anvia's exit code fails on any failed case, ours follows the bars.
+  const result = await runEvalCli({
+    name: FAITHFULNESS_DATASET,
+    cases: cases.map((c) => ({ id: c.id, input: c, metadata: { area: c.kind } })),
+    target,
+    metrics: [
+      numbersMetric,
+      claimJudgeMetric<FaithfulnessCase, FaithfulnessOutput>({
+        model: judge,
+        select: (o) => ({ text: o.text, sources: o.sources }),
+      }),
+    ],
+    concurrency: FAITHFULNESS_CONCURRENCY,
+    caseTimeoutMs: FAITHFULNESS_TIMEOUT_MS + 30_000,
+    trace: (r: { output?: FaithfulnessOutput | undefined }) => r.output?.trace,
+    reporters: lens?.reporters ?? [],
+    reporterErrorPolicy: "collect",
+    format: print ? "pretty" : "quiet",
+    maxValueLength: PRINT_MAX_LENGTH,
+    ...(print ? { output: { stdout: print } } : {}),
+  });
+
+  const records: FaithfulnessCaseRecord[] = [];
+  let numbersPassed = 0;
+  let supported = 0;
+  let total = 0;
+  for (const r of result.results) {
+    const numbers = r.metrics.find((m) => m.metricName === "numbers")?.outcome;
+    const claims = r.metrics.find((m) => m.metricName === "claims")?.outcome;
+    const verdict =
+      claims && claims.outcome !== "invalid" ? (claims.score as ClaimVerdict) : undefined;
+    if (numbers?.outcome === "pass") numbersPassed++;
+    if (verdict) {
+      const tally = claimTally(verdict);
+      supported += tally.supported;
+      total += tally.total;
+    }
+    const reason =
+      r.targetStatus === "failed"
+        ? `the writer did not answer: ${errorMessage(r.targetError)}`
+        : [numbers, claims]
+            .map((o) =>
+              o?.outcome === "invalid"
+                ? o.reason
+                : o?.outcome === "fail"
+                  ? (o.comment ??
+                    (o === claims && verdict
+                      ? `unsupported: ${verdict.claims
+                          .filter((c) => !c.supported)
+                          .map((c) => c.claim)
+                          .join(" | ")}`
+                      : "failed"))
+                  : undefined,
+            )
+            .filter((x) => x !== undefined)
+            .join("; ");
+    records.push({
+      id: r.case.id,
+      kind: r.case.input.kind,
+      outlet: r.case.input.outlet,
+      date: r.case.input.date,
+      ...(r.case.input.kind === "spike" ? { item: r.case.input.item } : {}),
+      outcome: r.outcome,
+      ...(reason ? { reason } : {}),
+      text: r.output?.text ?? "",
+      sources: r.output?.sources ?? [],
+      unmatched_numbers: r.output ? unmatchedNumbers(r.output.text, r.output.sources) : [],
+      claims: verdict?.claims ?? [],
+      ...(r.output?.trace ? { trace_id: r.output.trace.traceId } : {}),
+    });
+  }
+
+  if (lensFailures > 0) {
+    warn(`${FAITHFULNESS_DATASET}: Lens failed ${lensFailures} time(s); scores are unaffected`);
+  }
+  if (result.reporterErrors.length > 0) {
+    warn(`${FAITHFULNESS_DATASET}: Lens did not receive ${result.reporterErrors.length} score(s)`);
+  }
+  const share = total === 0 ? 1 : supported / total;
+  const numbersMet = numbersPassed / records.length >= NUMBERS_BAR - EPSILON;
+  const claimsMet = share >= CLAIMS_BAR - EPSILON;
+  return {
+    name: FAITHFULNESS_DATASET,
+    writer_model: writer.modelId,
+    judge: {
+      model: judge.modelId,
+      instructions_version: CLAIM_JUDGE_VERSION,
+      instructions_fingerprint: claimJudgeFingerprint(),
+    },
+    writers: {
+      spike_investigator: SPIKE_INVESTIGATOR_INSTRUCTIONS_VERSION,
+      forecast_adjustor: FORECAST_ADJUSTOR_INSTRUCTIONS_VERSION,
+    },
+    numbers: { passed: numbersPassed, total: records.length, bar: NUMBERS_BAR, met: numbersMet },
+    claims: { supported, total, share, bar: CLAIMS_BAR, met: claimsMet },
+    passed: numbersMet && claimsMet && records.every((c) => c.outcome !== "invalid"),
+    cases: records,
+  };
+}
+
+const percent = (share: number) => `${(100 * share).toFixed(0)}%`;
+const verdict = (met: boolean) => (met ? "PASS" : "FAIL");
+
+/** The run's score as plain text: both bars, then every case that did not pass. */
+export function formatFaithfulnessText(report: FaithfulnessReport): string {
+  const { numbers, claims } = report;
+  const invalid = report.cases.filter((c) => c.outcome === "invalid").length;
+  const lines = [
+    `${report.name}: numbers ${numbers.passed}/${numbers.total} (${percent(numbers.passed / numbers.total)}), bar ${percent(numbers.bar)} → ${verdict(numbers.met)}; claims ${claims.supported}/${claims.total} (${percent(claims.share)}), bar ${percent(claims.bar)} → ${verdict(claims.met)}${invalid > 0 ? `; ${invalid} invalid case(s) → FAIL` : ""}`,
+    `  judge ${report.judge.model}, instructions ${report.judge.instructions_version} (${report.judge.instructions_fingerprint})`,
+  ];
+  for (const c of report.cases) {
+    if (c.outcome !== "pass") lines.push(`  ✗ ${c.id}: ${c.reason ?? c.outcome}`);
+  }
+  return lines.join("\n");
+}
