@@ -29,6 +29,8 @@ for prompt changes by hand.
   27.3% and 27.6% with 2026-12-01.2. One run cannot tell the example from noise; this rerun does.
 - Eval to move: forecast (`pnpm eval --dataset forecast`): back toward 27.3% MAPE and 28/28
   cases, with reasons that differ by item and day.
+- Result (commit 32a42c9): 27.3% MAPE, 27.6% better than last week, 28/28 cases; Warung Rina
+  2026-03-23 at 37.5% against 57.3%; every adjusted item-day has its own reason.
 
 ## 2026-12-01.4
 
