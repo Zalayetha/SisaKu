@@ -37,6 +37,11 @@ What a report carries without any check is the text two agents write, pasted in 
 - Both datasets run once per `pnpm eval` (`--repeat` and `--case` are for Copilot cases) and can be picked with `--dataset report-faithfulness` and `--dataset judge-calibration`. Below a bar, or with an invalid case (a writer that never answered), the run exits 1; a setup error exits 2 after the JSON is written.
 - The JSON result gains `faithfulness` (writer and judge models, the judge's version and fingerprint, each writer's instructions version, both tallies, and every case's text, sources, unmatched numbers and judged claims) and `calibration` (agreement and every disagreement). With Lens, every case's `numbers` and `claims` scores, and each calibration text's `agrees` score, are sent as eval scores; writer runs are traced under `sisaku-copilot-eval` as for #63.
 
+**First run (2026-12-01, gpt-6-luna, commit e53243f)**
+
+- Calibration agreed on 9/10 texts; claims were 56/57 supported (98%); numbers passed in 17/20 cases. One number failure was the eval's (a date written "Feb 23" read as 23; month-name dates are now ignored), and the calibration disagreement was a spike text whose cause the judge could not check without the investigator's definition of a sales drop, which the spike calibration cases now carry as in the eval.
+- The other two were the investigator computing its own numbers ("average 41.5, about 45% fewer"; "usual-day average 113"). Its rule 4 now forbids computing any number and says to quote the numbers instead (instructions 2026-12-01.1).
+
 ## Consequences
 
 - The model-written parts of a report are measured for the first time, and the investigator's rule 4 has a check.
