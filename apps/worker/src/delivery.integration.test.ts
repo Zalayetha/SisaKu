@@ -1,6 +1,7 @@
 import type { McpClientGroup } from "@anvia/mcp";
 import { connectInMemoryServers } from "@sisaku/agents/testing";
 import { reportDeliveries, reports, users, wasteEntries } from "@sisaku/db";
+import { Queue } from "bullmq";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ids, setupTestDb, testDbUrl } from "../../../packages/kitchen-mcp/src/test-fixture";
@@ -10,6 +11,8 @@ import {
   createReportDeliveryQueue,
   createReportDeliveryWorker,
   defaultSteps,
+  queueOptions,
+  REPORT_DELIVERY_QUEUE,
   type TelegramMessage,
   type TelegramSender,
 } from "./index";
@@ -167,6 +170,7 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Report Telegram delivery (integrat
       delivery: deliveryQueue,
     });
 
+    const inspectQueue = new Queue(REPORT_DELIVERY_QUEUE, queueOptions(redis.redis));
     try {
       const sunday = "2026-07-19";
       const { runId } = await runs.startManual({ outlet: ids.outletB, date: sunday });
@@ -192,6 +196,13 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Report Telegram delivery (integrat
         )
         .toBe(1);
 
+      await expect
+        .poll(async () => inspectQueue.getJobState(`report-delivery--${weeklyReport.id}`), {
+          timeout: 10_000,
+          interval: 50,
+        })
+        .toBe("completed");
+
       const weeklyDeliveries = await db
         .select()
         .from(reportDeliveries)
@@ -201,6 +212,7 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Report Telegram delivery (integrat
         false,
       );
     } finally {
+      await inspectQueue.close();
       await pipelineWorker.stop();
       await deliveryWorker.stop();
       await deliveryQueue.close();

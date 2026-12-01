@@ -5,6 +5,7 @@ import {
   PIPELINE_STEPS,
   pipelineJobResults,
   pipelineJobs,
+  reports,
   type PipelineStep,
 } from "@sisaku/db";
 import { UnrecoverableError, Worker, type Job } from "bullmq";
@@ -166,7 +167,25 @@ export function createPipelineWorker(deps: PipelineWorkerDeps) {
     if (!valid.success) throw new PermanentError(`Not a pipeline job: ${valid.error.message}`);
     const { traceId, trigger, ...run } = await loadRun(valid.data.runId);
     const started = await startStep(db, valid.data);
-    if (!started) return;
+    if (!started) {
+      // If a prior attempt committed `report` but crashed or lost Redis before enqueueing
+      // delivery, idempotently re-enqueue from persisted `reports` rows on BullMQ retake.
+      if (valid.data.step === "report" && deps.delivery) {
+        const savedReports = await db
+          .select({ id: reports.id })
+          .from(reports)
+          .where(eq(reports.runId, run.id));
+        if (savedReports.length > 0) {
+          await deps.delivery.enqueueForRun({
+            trigger,
+            businessDate: run.businessDate,
+            timezone: run.timezone,
+            reportIds: savedReports.map((r) => r.id),
+          });
+        }
+      }
+      return;
+    }
     attempts.set(job, started.attempt);
     const span = await tracer.start(run, traceId, started.attempt);
     try {
@@ -235,16 +254,12 @@ export function createPipelineWorker(deps: PipelineWorkerDeps) {
         if (step === "report" && deps.delivery) {
           const parsed = reportOutput.safeParse(produced.output);
           if (parsed.success && parsed.data.reports.length > 0) {
-            await deps.delivery
-              .enqueueForRun({
-                trigger,
-                businessDate: run.businessDate,
-                timezone: run.timezone,
-                reportIds: parsed.data.reports.map((r) => r.report_id),
-              })
-              .catch((error: unknown) =>
-                log(`Could not enqueue report delivery for run ${runId}`, error),
-              );
+            await deps.delivery.enqueueForRun({
+              trigger,
+              businessDate: run.businessDate,
+              timezone: run.timezone,
+              reportIds: parsed.data.reports.map((r) => r.report_id),
+            });
           }
         }
         return { status: "succeeded" };
