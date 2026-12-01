@@ -36,8 +36,8 @@ export const RAIN_TRIGGER_PROBABILITY_PCT = 60;
  */
 export const DEMAND_FALLS_ON = ["Eid al-Fitr"] as const;
 /**
- * The lowest share of its baseline an adjustment may cut an item to. Below it the adjustment is
- * dropped and the baseline kept, so no item that sells is forecast near zero (#63: the model once
+ * The lowest share of its baseline an adjustment may cut an item to. A deeper cut is raised to
+ * it, keeping its reason, so no item that sells is forecast near zero (#63: the model once
  * forecast 0 for every item at a Bandung outlet on Nyepi).
  */
 export const MIN_ADJUSTED_SHARE = 0.3;
@@ -499,14 +499,14 @@ export async function forecastFor(
         log(`Dropped an increase for item ${row.itemId} on ${target_date}: demand falls then.`);
         continue;
       }
-      if (adj && adj.adjusted_qty < row.baselineQty * MIN_ADJUSTED_SHARE) {
-        log(
-          `Dropped a cut for item ${row.itemId} on ${target_date} to ${adj.adjusted_qty}: below ${MIN_ADJUSTED_SHARE * 100}% of its baseline.`,
-        );
-        continue;
-      }
       if (adj) {
-        row.adjustedQty = adj.adjusted_qty;
+        const floor = round1(row.baselineQty * MIN_ADJUSTED_SHARE);
+        if (adj.adjusted_qty < floor) {
+          log(
+            `Raised a cut for item ${row.itemId} on ${target_date} from ${adj.adjusted_qty} to ${floor}: ${MIN_ADJUSTED_SHARE * 100}% of its baseline.`,
+          );
+        }
+        row.adjustedQty = Math.max(adj.adjusted_qty, floor);
         row.reason = adj.reason;
         row.model = deps.model.modelId;
         adjusted_count += 1;

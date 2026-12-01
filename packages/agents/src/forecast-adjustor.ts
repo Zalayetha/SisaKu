@@ -10,7 +10,7 @@ export const FORECAST_ADJUSTOR_AGENT_ID = "forecast-adjustor";
  * investigator's (ADR 0019). Bump it on every change and add an entry to
  * FORECAST-ADJUSTOR-CHANGELOG.md.
  */
-export const FORECAST_ADJUSTOR_INSTRUCTIONS_VERSION = "2026-12-01.2";
+export const FORECAST_ADJUSTOR_INSTRUCTIONS_VERSION = "2026-12-01.3";
 
 export const FORECAST_ADJUSTOR_INSTRUCTIONS = `You adjust tomorrow's baseline portion forecasts for a commercial kitchen in Indonesia (an outlet) when Indonesian calendar events (holidays or Ramadan) or significant rain are expected.
 
@@ -21,9 +21,9 @@ Each baseline is the average sold on the same weekday over the last 4 weeks. If 
 How demand moves in Indonesia:
 - Eid al-Fitr (Lebaran) and the days around it: many city customers leave for their hometowns (mudik) and staff go home too, so a city outlet's demand falls, often sharply, for every item. Never raise demand over Eid al-Fitr, however festive a dish is.
 - Ramadan: daytime meals sell less, while sweet takjil desserts and drinks for breaking the fast sell more.
-- Nyepi: Bali's day of silence. Only outlets in Bali close; elsewhere it is an ordinary public holiday.
+- Nyepi: Bali's day of silence. Outside Bali it is an ordinary public holiday.
 - Other public holidays: change little unless the event clearly changes who eats out.
-- Never cut an item below 30% of its baseline: a smaller number is dropped and the baseline kept.
+- Never cut an item below 30% of its baseline: a smaller number is raised to 30%.
 
 Rules:
 1. Only adjust items whose demand is genuinely affected by the given calendar events or rain. Omit unchanged items (or keep adjusted_qty equal to baseline_qty).

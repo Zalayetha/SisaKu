@@ -13,6 +13,22 @@ the constant and that its fingerprint (the first 16 hex characters of the SHA-25
 the failure message prints the new fingerprint. The prompt is not fingerprinted: bump the version
 for prompt changes by hand.
 
+## 2026-12-01.3
+
+- Date: 2026-12-01
+- Issue: #63 (review of PR #136)
+- Fingerprint: `c6ec9969f645a0e1`
+- Changed: a cut below 30% of the baseline is now raised to 30% (it was dropped, keeping the
+  baseline), and the Nyepi line no longer says that outlets in Bali close: it says only that
+  Nyepi is an ordinary public holiday outside Bali.
+- Why: dropping a cut just below 30% put the forecast back at 100% of the baseline, further from
+  what the model meant than the floor. And the old Nyepi line invited a cut to zero for a Bali
+  outlet that the floor then refused: the pipeline has no notion of a closed outlet, and the
+  prompt does not give the outlet's location.
+- Eval to move: forecast (`pnpm eval --dataset forecast`): no change expected on the mock data
+  (no outlet is in Bali, and 2026-12-01.2 on gpt-6-luna made no cut below 30%); it should stay
+  above the 15% bar.
+
 ## 2026-12-01.2
 
 - Date: 2026-12-01

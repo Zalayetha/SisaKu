@@ -97,16 +97,22 @@ try {
   }
   let forecast: ForecastSuiteReport | undefined;
   const forecastWarnings: string[] = [];
+  // A forecast setup error (the model failed everywhere) must not lose the Copilot results above.
+  let forecastError: unknown;
   if (runForecast) {
     console.error("Running the forecast eval over the held-out days…");
-    forecast = await runForecastEval({
-      env,
-      model,
-      ...(lens ? { lens: { observer: lens.observer, reporters: lens.reporters } } : {}),
-      print: (text) => process.stdout.write(text),
-      warn: (warning) => forecastWarnings.push(warning),
-    });
-    console.log(`\n${formatForecastText(forecast)}`);
+    try {
+      forecast = await runForecastEval({
+        env,
+        model,
+        ...(lens ? { lens: { observer: lens.observer, reporters: lens.reporters } } : {}),
+        print: (text) => process.stdout.write(text),
+        warn: (warning) => forecastWarnings.push(warning),
+      });
+      console.log(`\n${formatForecastText(forecast)}`);
+    } catch (error) {
+      forecastError = error;
+    }
   }
 
   const json: EvalResultJson = {
@@ -130,7 +136,11 @@ try {
   for (const warning of [...(report?.warnings ?? []), ...forecastWarnings]) {
     console.error(`Warning: ${warning}`);
   }
-  exitCode = (report?.exitCode ?? 0) === 1 || (forecast && !forecast.overall.passed) ? 1 : 0;
+  exitCode = (report?.exitCode ?? 0) === 1 || (forecast && !forecast.passed) ? 1 : 0;
+  if (forecastError !== undefined) {
+    console.error(forecastError instanceof Error ? forecastError.message : forecastError);
+    exitCode = 2;
+  }
 } catch (error) {
   // A setup error (bad Lens settings, wrong database, failed migration or seed) is not a score.
   console.error(error instanceof Error ? error.message : error);

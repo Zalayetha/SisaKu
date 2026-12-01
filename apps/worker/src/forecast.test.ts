@@ -701,7 +701,7 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Forecast step", () => {
     });
   });
 
-  it("drops an adjustment below 30% of the baseline and keeps one above it", async () => {
+  it("raises an adjustment below 30% of the baseline to 30% and keeps one above it", async () => {
     // Business date 2027-06-05 (Saturday) -> target 2027-06-06 (Sunday, Islamic New Year 2027).
     // Matching Sundays with sales: 2027-05-23, 2027-05-30.
     await db.insert(sales).values(
@@ -723,13 +723,13 @@ describe.skipIf(!testDbUrl || !testRedisUrl)("Forecast step", () => {
 
     const { output, rows } = await runForecast(ids.outletA, "2027-06-05", { model });
 
-    expect(output.adjusted_count).toBe(1);
+    expect(output.adjusted_count).toBe(2);
     const rowByItem = new Map(rows.map((r) => [r.itemId, r]));
     expect(rowByItem.get(ids.nasi)).toMatchObject({
       baselineQty: 100,
-      adjustedQty: 100,
-      reason: null,
-      model: "baseline",
+      adjustedQty: 30,
+      reason: "The outlet is closed",
+      model: "scripted",
     });
     expect(rowByItem.get(ids.rendang)).toMatchObject({ adjustedQty: 15, reason: "Quiet holiday" });
   });

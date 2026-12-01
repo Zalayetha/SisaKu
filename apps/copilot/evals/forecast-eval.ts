@@ -87,6 +87,11 @@ export type ForecastSuiteReport = {
   instructions_version: string;
   instructions_fingerprint: string;
   held_out: { from: string; to: string; days: number };
+  /**
+   * The run's verdict: the overall bar is met and no case is invalid. Like a Copilot turn error,
+   * a day the model never answered counts against the run.
+   */
+  passed: boolean;
   overall: OverallScore;
   /** Outlet-days where the adjustment did no harm; not part of the bar. */
   cases: { passed: number; total: number };
@@ -397,6 +402,7 @@ export async function runForecastEval({
     instructions_version: FORECAST_ADJUSTOR_INSTRUCTIONS_VERSION,
     instructions_fingerprint: forecastAdjustorInstructionsFingerprint(),
     held_out: { from, to, days: dates.length },
+    passed: overall.passed && days.every((d) => d.outcome !== "invalid"),
     overall,
     cases: { passed: days.filter((d) => d.outcome === "pass").length, total: days.length },
     llm_days:
@@ -415,7 +421,12 @@ export async function runForecastEval({
 /** The forecast eval's score as plain text: the bar, the adjustment's effect, then each item. */
 export function formatForecastText(report: ForecastSuiteReport): string {
   const { overall } = report;
-  const verdict = overall.passed ? "PASS" : "FAIL";
+  const invalid = report.days.filter((d) => d.outcome === "invalid").length;
+  const verdict = !overall.passed
+    ? "FAIL"
+    : invalid > 0
+      ? `FAIL: ${invalid} invalid case(s), a day the model never answered`
+      : "PASS";
   const better =
     overall.improvement === null
       ? "last week is perfect"

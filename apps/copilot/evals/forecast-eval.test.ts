@@ -108,6 +108,28 @@ describe.skipIf(!testDbUrl)("Forecast eval", () => {
     );
   }, 120_000);
 
+  it("fails the run when a case is invalid, even above the bar", async () => {
+    // Halves every item over Eid, as gpt-6-luna did, but fails every attempt on one Eid day.
+    const model = new ForecastModel(({ targetDate, items }) => {
+      if (targetDate === "2026-03-21" && items.some((i) => i.item_name === "Gado-gado")) {
+        return new Error("timeout");
+      }
+      return EID.includes(targetDate)
+        ? items.map((i) => ({
+            item_id: i.item_id,
+            adjusted_qty: Math.round(i.baseline_qty * 0.5 * 10) / 10,
+            reason: "Eid al-Fitr",
+          }))
+        : [];
+    });
+
+    const report = await runForecastEval({ env, model });
+
+    expect(report.overall.passed).toBe(true);
+    expect(report.passed).toBe(false);
+    expect(formatForecastText(report)).toMatch(/→ FAIL: 1 invalid case\(s\)/);
+  }, 120_000);
+
   it("refuses to score a run where the model failed on every day it was asked about", async () => {
     const model = new ForecastModel(() => new Error("400 Unknown model"));
 
