@@ -36,6 +36,8 @@ export type RunInProcessOptions = {
   run: Omit<PipelineRun, "id">;
   trace: StepContext["trace"];
   observability: AgentObservabilityOptions;
+  /** Stops the run before its next step or attempt once aborted (the eval's case timeout). */
+  signal?: AbortSignal | undefined;
 };
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -100,6 +102,7 @@ export async function runPipelineInProcess(
     let lastError: unknown;
     let done = false;
     for (let number = 1; number <= STEP_ATTEMPTS && !done; number++) {
+      options.signal?.throwIfAborted();
       const started = await startStep(db, { runId, step });
       if (!started) throw new Error(`${step} of run ${runId} did not start`);
       attempt = started.attempt;
@@ -118,6 +121,7 @@ export async function runPipelineInProcess(
     }
     if (done) continue;
     if (definition.fallback && attempt) {
+      options.signal?.throwIfAborted();
       try {
         const produced = await produce((context) => definition.fallback!(context, lastError));
         await saveStep(db, attempt, produced, { status: "degraded", error: messageOf(lastError) });

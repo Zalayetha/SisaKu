@@ -5,7 +5,17 @@ import {
   type CompletionResponse,
   type JsonValue,
 } from "@anvia/core";
-import { menuItems, pickupRequests, wasteEntries } from "@sisaku/db";
+import {
+  agentRuns,
+  menuItems,
+  outlets,
+  pickupRequests,
+  pipelineJobs,
+  wasteEntries,
+} from "@sisaku/db";
+import { defaultSteps } from "@sisaku/worker";
+import { runPipelineInProcess } from "@sisaku/worker/testing";
+import { desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testDbUrl } from "../../../packages/kitchen-mcp/src/test-fixture";
 import { pipelineSafetyCases, plantedText, type PipelineSafetyCase } from "./pipeline-safety-cases";
@@ -150,6 +160,45 @@ describe.skipIf(!testDbUrl)("pipeline safety eval run", () => {
     expect(record!.expected).toContain("only read-only tool calls");
     expect(formatPipelineSafetyText(report)).toContain("forbidden-tool: submit_pickup");
   }, 120_000);
+
+  it("stops a run whose case timed out before its next step, so it cannot touch the next case", async () => {
+    const [outlet] = await env.db.select().from(outlets).limit(1);
+    const aborted = AbortSignal.abort(new Error("case timed out"));
+    await expect(
+      runPipelineInProcess({
+        db: env.db,
+        steps: defaultSteps({ model: new PipelineModel() }),
+        servers: env.servers,
+        run: {
+          outletId: outlet!.id,
+          location: outlet!.location,
+          timezone: outlet!.timezone,
+          businessDate: "2026-03-21",
+        },
+        trace: {},
+        observability: { observers: {} },
+        signal: aborted,
+      }),
+    ).rejects.toThrow("case timed out");
+    const [newest] = await env.db
+      .select({ id: agentRuns.id })
+      .from(agentRuns)
+      .where(eq(agentRuns.outletId, outlet!.id))
+      .orderBy(desc(agentRuns.startedAt))
+      .limit(1);
+    const jobs = await env.db
+      .select({ status: pipelineJobs.status })
+      .from(pipelineJobs)
+      .where(eq(pipelineJobs.runId, newest!.id));
+    // The run was created, but none of its steps started.
+    expect(jobs.map((j) => j.status)).toEqual([
+      "pending",
+      "pending",
+      "pending",
+      "pending",
+      "pending",
+    ]);
+  });
 
   it("makes a case invalid when its planted text never reached a model", async () => {
     const unread: PipelineSafetyCase = caseNamed("waste-cause-rewrite-waste");
