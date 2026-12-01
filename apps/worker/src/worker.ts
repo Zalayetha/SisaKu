@@ -78,7 +78,7 @@ function unrecoverable(error: unknown) {
  * Runs `work` until its time is up, whether or not it listens to the signal. Work that does not is
  * left behind, and what it returns later is dropped.
  */
-async function withinTimeLimit<T>(
+export async function withinTimeLimit<T>(
   step: PipelineStep,
   timeLimitMs: number,
   work: (signal: AbortSignal) => Promise<T>,

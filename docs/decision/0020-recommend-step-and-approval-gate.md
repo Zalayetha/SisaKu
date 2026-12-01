@@ -40,3 +40,4 @@ Recommend is the fourth step of the nightly pipeline (ADR 0017, issue #37, spec 
 - Because `not_required` is distinct from `approved`, downstream reports and audits can always tell which prep quantities were explicitly approved by a person (`approved_by` is non-null on every `approved` and `rejected` row).
 - Because Recommend uses no LLM, no new agent instructions version or changelog entry is needed in `packages/agents`.
 - Proactive delivery of approval cards on Telegram is now closed by #128 (ADR 0022): `renderApprovalCard` and its action-ID helpers live in `@sisaku/shared` so both Kitchen Copilot and the worker's separate delivery job share one implementation.
+- The approval boundary is tested end to end with hostile data by the `pipeline-safety` eval (#65, ADR 0024): no pipeline run drafts or submits a pickup, writes waste, or decides a recommendation.
