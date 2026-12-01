@@ -14,6 +14,20 @@ describe("numbersIn", () => {
     ]);
   });
 
+  it("ignores dates written with a month name", () => {
+    expect(
+      numbersIn(
+        "Sold 21 on Feb 23 versus 30 on 16 February, 2 on March 9th, 2026 and 4 on Sept. 1",
+      ).map((n) => n.value),
+    ).toEqual([21, 30, 2, 4]);
+  });
+
+  it("keeps a number before a word that only starts like a month", () => {
+    expect(
+      numbersIn("Prep of 20 may explain it; 12 decreased, 7 marked as expired").map((n) => n.value),
+    ).toEqual([20, 12, 7]);
+  });
+
   it("reads numbers that follow a letter, a currency or a sign", () => {
     expect(numbersIn("Rp15,000 lost, -30%, x2, the ke-3 day").map((n) => n.value)).toEqual([
       15000, 30, 2, 3,

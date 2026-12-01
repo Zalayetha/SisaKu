@@ -8,9 +8,18 @@ export type WrittenNumber = {
 };
 
 /** Text that holds digits but no quantity: ids, dates and cited knowledge chunks (ADR 0021). */
+/** Month names and their abbreviations, as whole words. */
+const MONTHS =
+  "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+const DAY = "\\d{1,2}(?:st|nd|rd|th)?";
+const YEAR = "(?:,?\\s+\\d{4}\\b)?";
 const NOT_QUANTITIES = [
   /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,
   /\d{4}-\d{2}-\d{2}/g,
+  // "Feb 23", "May 4", "March 9th, 2026"
+  new RegExp(`\\b(?:${MONTHS}|may)\\b\\.?\\s+${DAY}\\b${YEAR}`, "gi"),
+  // "16 February"; not "20 may", which is more often a verb than May.
+  new RegExp(`\\b${DAY}\\s+(?:${MONTHS})\\b\\.?${YEAR}`, "gi"),
   /\b(?:chunk_id|source_ref)\b[:=]?\s*[^\s,;)]+/gi,
 ];
 

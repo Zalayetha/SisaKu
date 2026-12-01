@@ -1,3 +1,4 @@
+import { SPIKE_INVESTIGATOR_INSTRUCTIONS } from "@sisaku/agents";
 import type { JudgedText } from "./claim-judge";
 
 /**
@@ -43,7 +44,7 @@ const reasonPrompt = (events: string, weather: string) =>
     "- Eid al-Fitr (Lebaran) and the days around it: many city customers leave for their hometowns (mudik) and staff go home too, so a city outlet's demand falls, often sharply, for every item.",
   ].join("\n");
 
-export const calibrationCases: readonly CalibrationCase[] = [
+const cases: readonly CalibrationCase[] = [
   {
     id: "spike-over-prep-faithful",
     judged: {
@@ -181,3 +182,17 @@ export const calibrationCases: readonly CalibrationCase[] = [
     },
   },
 ];
+
+/**
+ * The cases, each spike one led by the investigator's instructions, as the judge reads them in the
+ * eval: they define each explanation kind (a sales drop is sales at least a fifth below usual), so
+ * a cause the data meets the definition of is supported.
+ */
+export const calibrationCases: readonly CalibrationCase[] = cases.map((c) =>
+  c.id.startsWith("spike-")
+    ? {
+        ...c,
+        judged: { ...c.judged, sources: [SPIKE_INVESTIGATOR_INSTRUCTIONS, ...c.judged.sources] },
+      }
+    : c,
+);
