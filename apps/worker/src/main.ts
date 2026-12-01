@@ -1,5 +1,10 @@
 import { connectMcpServers, connectWeatherMcp, createLens, createModel } from "@sisaku/agents";
 import { createDb } from "@sisaku/db";
+import {
+  createReportDeliveryQueue,
+  createReportDeliveryWorker,
+  createTelegramSender,
+} from "./delivery";
 import { initWorkerKnowledge } from "./knowledge";
 import { createPipelineRuns } from "./runs";
 import { createPipelineSchedule } from "./schedule";
@@ -22,10 +27,14 @@ const mcp = await connectMcpServers();
 const weather = await connectWeatherMcp();
 // Optional: missing QDRANT_URL logs a warning and omits search_knowledge (ADR 0018, ADR 0021).
 const knowledge = initWorkerKnowledge();
+// Optional: missing TELEGRAM_BOT_TOKEN logs a warning and skips Telegram delivery (ADR 0022).
+const telegramSender = createTelegramSender();
 
 const runs = createPipelineRuns({ db, redis });
 const schedule = createPipelineSchedule({ db, redis, runs });
 await schedule.sync();
+const deliveryQueue = createReportDeliveryQueue({ redis });
+const deliveryWorker = createReportDeliveryWorker({ db, redis, sender: telegramSender });
 const worker = createPipelineWorker({
   db,
   servers: mcp.servers,
@@ -33,6 +42,7 @@ const worker = createPipelineWorker({
   redis,
   schedule,
   lens: createPipelineLens(lens),
+  delivery: deliveryQueue,
 });
 console.error("Nightly pipeline worker is waiting for runs.");
 
@@ -41,10 +51,11 @@ let stopping = false;
 async function shutdown() {
   if (stopping) return;
   stopping = true;
-  await worker.stop();
+  await Promise.allSettled([worker.stop(), deliveryWorker.stop()]);
   // A step left behind may still hold a connection; its worker must exit all the same.
   setTimeout(() => process.exit(0), CLOSE_WAIT_MS);
   await Promise.allSettled([
+    deliveryQueue.close(),
     schedule.close(),
     runs.close(),
     mcp.close(),

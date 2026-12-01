@@ -130,9 +130,15 @@ importers:
 
   apps/worker:
     dependencies:
+      '@anvia/channel':
+        specifier: 0.4.2
+        version: 0.4.2
       '@anvia/core':
         specifier: 1.21.0
         version: 1.21.0(zod@4.6.7)
+      '@anvia/telegram':
+        specifier: 0.3.3
+        version: 0.3.3
       '@sisaku/agents':
         specifier: workspace:*
         version: link:../../packages/agents

@@ -1,0 +1,221 @@
+import type { McpClientGroup } from "@anvia/mcp";
+import { connectInMemoryServers } from "@sisaku/agents/testing";
+import { reportDeliveries, reports, users, wasteEntries } from "@sisaku/db";
+import { Queue } from "bullmq";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ids, setupTestDb, testDbUrl } from "../../../packages/kitchen-mcp/src/test-fixture";
+import {
+  createPipelineRuns,
+  createPipelineWorker,
+  createReportDeliveryQueue,
+  createReportDeliveryWorker,
+  defaultSteps,
+  queueOptions,
+  REPORT_DELIVERY_QUEUE,
+  type TelegramMessage,
+  type TelegramSender,
+} from "./index";
+import { testRedis, testRedisUrl } from "./testing/redis";
+import { readRun } from "./testing/runs";
+import { NO_ADJUSTMENTS_MODEL } from "./testing/steps";
+
+const MANAGER_ID = "00000000-0000-4000-8000-000000000311";
+const OWNER_ID = "00000000-0000-4000-8000-000000000312";
+const STAFF_TG_ID = "00000000-0000-4000-8000-000000000313";
+
+describe.skipIf(!testDbUrl || !testRedisUrl)("Report Telegram delivery (integration)", () => {
+  let db: Awaited<ReturnType<typeof setupTestDb>>["db"];
+  let pool: Awaited<ReturnType<typeof setupTestDb>>["pool"];
+  let mcp: McpClientGroup;
+  let redis: ReturnType<typeof testRedis>;
+  let runs: ReturnType<typeof createPipelineRuns>;
+
+  beforeAll(async () => {
+    ({ db, pool } = await setupTestDb());
+    mcp = await connectInMemoryServers(db);
+    redis = testRedis();
+    runs = createPipelineRuns({ db, redis: redis.redis, retryDelayMs: 20 });
+
+    await db.insert(users).values([
+      {
+        id: MANAGER_ID,
+        outletId: ids.outletA,
+        name: "Manager A",
+        role: "manager",
+        telegramUserId: "tg-mgr-a",
+      },
+      {
+        id: OWNER_ID,
+        outletId: ids.outletA,
+        name: "Owner A",
+        role: "owner",
+        telegramUserId: "tg-owner-a",
+      },
+      {
+        id: STAFF_TG_ID,
+        outletId: ids.outletA,
+        name: "Staff With TG",
+        role: "staff",
+        telegramUserId: "tg-staff-a",
+      },
+    ]);
+  });
+
+  afterAll(async () => {
+    await runs?.close();
+    await redis?.close();
+    await mcp?.close();
+    await pool?.end();
+  });
+
+  it("enqueues separate report-delivery jobs after Sunday Report succeeds and routes daily_brief to manager and weekly_report to owner", async () => {
+    const sunday = "2026-07-12";
+    await db.insert(wasteEntries).values({
+      outletId: ids.outletA,
+      itemId: ids.nasi,
+      loggedAt: new Date(`${sunday}T14:00:00+07:00`),
+      weightKg: "1.400",
+      portionCount: 7,
+      cause: "over_prep",
+      source: "text",
+    });
+
+    const delivered: Array<{ to: string; message: TelegramMessage }> = [];
+    const sender: TelegramSender = {
+      async send(to, message) {
+        delivered.push({ to, message });
+      },
+    };
+
+    const deliveryQueue = createReportDeliveryQueue({ redis: redis.redis, retryDelayMs: 20 });
+    const deliveryWorker = createReportDeliveryWorker({ db, redis: redis.redis, sender });
+    const pipelineWorker = createPipelineWorker({
+      db,
+      servers: mcp.servers,
+      redis: redis.redis,
+      steps: defaultSteps({ model: NO_ADJUSTMENTS_MODEL }),
+      delivery: deliveryQueue,
+    });
+
+    try {
+      const { runId } = await runs.startManual({ outlet: ids.outletA, date: sunday });
+
+      await expect
+        .poll(async () => (await readRun(db, runId)).run.status, { timeout: 10_000, interval: 50 })
+        .toBe("succeeded");
+
+      const savedReports = await db.select().from(reports).where(eq(reports.runId, runId));
+      expect(savedReports).toHaveLength(2);
+
+      await expect
+        .poll(
+          async () => {
+            const rows = await db
+              .select({ status: reportDeliveries.status })
+              .from(reportDeliveries);
+            return rows.filter((r) => r.status === "sent").length;
+          },
+          { timeout: 10_000, interval: 50 },
+        )
+        .toBe(2);
+
+      expect(delivered.some((d) => d.to === "tg-staff-a")).toBe(false);
+      const mgrMessages = delivered.filter((d) => d.to === "tg-mgr-a");
+      const ownerMessages = delivered.filter((d) => d.to === "tg-owner-a");
+      expect(mgrMessages[0]?.message.text).toContain("Ringkasan Pagi");
+      expect(ownerMessages).toHaveLength(1);
+      expect(ownerMessages[0]?.message.text).toContain("Laporan Mingguan Pemilik");
+    } finally {
+      await pipelineWorker.stop();
+      await deliveryWorker.stop();
+      await deliveryQueue.close();
+    }
+  });
+
+  it("never falls back to manager when delivering weekly_report and no owner has a telegram_user_id", async () => {
+    const managerBId = "00000000-0000-4000-8000-000000000321";
+    const ownerBId = "00000000-0000-4000-8000-000000000322";
+    await db.insert(users).values([
+      {
+        id: managerBId,
+        outletId: ids.outletB,
+        name: "Manager B",
+        role: "manager",
+        telegramUserId: "tg-mgr-b",
+      },
+      {
+        id: ownerBId,
+        outletId: ids.outletB,
+        name: "Owner B Without TG",
+        role: "owner",
+        telegramUserId: null,
+      },
+    ]);
+
+    const delivered: Array<{ to: string; message: TelegramMessage }> = [];
+    const sender: TelegramSender = {
+      async send(to, message) {
+        delivered.push({ to, message });
+      },
+    };
+
+    const deliveryQueue = createReportDeliveryQueue({ redis: redis.redis, retryDelayMs: 20 });
+    const deliveryWorker = createReportDeliveryWorker({ db, redis: redis.redis, sender });
+    const pipelineWorker = createPipelineWorker({
+      db,
+      servers: mcp.servers,
+      redis: redis.redis,
+      steps: defaultSteps({ model: NO_ADJUSTMENTS_MODEL }),
+      delivery: deliveryQueue,
+    });
+
+    const inspectQueue = new Queue(REPORT_DELIVERY_QUEUE, queueOptions(redis.redis));
+    try {
+      const sunday = "2026-07-19";
+      const { runId } = await runs.startManual({ outlet: ids.outletB, date: sunday });
+
+      await expect
+        .poll(async () => (await readRun(db, runId)).run.status, { timeout: 10_000, interval: 50 })
+        .toBe("succeeded");
+
+      const savedReports = await db.select().from(reports).where(eq(reports.runId, runId));
+      const dailyReport = savedReports.find((r) => r.kind === "daily_brief")!;
+      const weeklyReport = savedReports.find((r) => r.kind === "weekly_report")!;
+
+      await expect
+        .poll(
+          async () => {
+            const rows = await db
+              .select({ status: reportDeliveries.status })
+              .from(reportDeliveries)
+              .where(eq(reportDeliveries.reportId, dailyReport.id));
+            return rows.filter((r) => r.status === "sent").length;
+          },
+          { timeout: 10_000, interval: 50 },
+        )
+        .toBe(1);
+
+      await expect
+        .poll(async () => inspectQueue.getJobState(`report-delivery--${weeklyReport.id}`), {
+          timeout: 10_000,
+          interval: 50,
+        })
+        .toBe("completed");
+
+      const weeklyDeliveries = await db
+        .select()
+        .from(reportDeliveries)
+        .where(eq(reportDeliveries.reportId, weeklyReport.id));
+      expect(weeklyDeliveries).toHaveLength(0);
+      expect(delivered.some((d) => d.message.text.includes("Laporan Mingguan Pemilik"))).toBe(
+        false,
+      );
+    } finally {
+      await inspectQueue.close();
+      await pipelineWorker.stop();
+      await deliveryWorker.stop();
+      await deliveryQueue.close();
+    }
+  });
+});

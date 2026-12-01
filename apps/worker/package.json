@@ -16,7 +16,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@anvia/channel": "0.4.2",
     "@anvia/core": "1.21.0",
+    "@anvia/telegram": "0.3.3",
     "@sisaku/agents": "workspace:*",
     "@sisaku/db": "workspace:*",
     "@sisaku/rag": "workspace:*",
