@@ -25,6 +25,8 @@ import {
   type Produced,
   type StartedStep,
 } from "./records";
+import type { ReportDeliveryQueue } from "./delivery";
+import { reportOutput } from "./report";
 import type { Db, Tx } from "./runs";
 import {
   DEFAULT_TIME_LIMIT_MS,
@@ -46,6 +48,8 @@ export type PipelineWorkerDeps = {
   schedule?: PipelineSchedule;
   /** Left out, runs are not traced. */
   lens?: PipelineLens;
+  /** Left out, succeeded report steps do not enqueue Telegram delivery jobs. */
+  delivery?: ReportDeliveryQueue;
   /** How long after a worker dies its step is taken over, at most twice this. Tests shorten it. */
   stalledAfterMs?: number;
   log?: (message: string, error?: unknown) => void;
@@ -106,6 +110,7 @@ export function createPipelineWorker(deps: PipelineWorkerDeps) {
         location: outlets.location,
         timezone: outlets.timezone,
         businessDate: agentRuns.businessDate,
+        trigger: agentRuns.trigger,
         traceId: agentRuns.traceId,
       })
       .from(agentRuns)
@@ -159,13 +164,13 @@ export function createPipelineWorker(deps: PipelineWorkerDeps) {
   async function runStep(job: Job): Promise<void> {
     const valid = pipelineJobData.safeParse(job.data);
     if (!valid.success) throw new PermanentError(`Not a pipeline job: ${valid.error.message}`);
-    const { traceId, ...run } = await loadRun(valid.data.runId);
+    const { traceId, trigger, ...run } = await loadRun(valid.data.runId);
     const started = await startStep(db, valid.data);
     if (!started) return;
     attempts.set(job, started.attempt);
     const span = await tracer.start(run, traceId, started.attempt);
     try {
-      const outcome = await runAttempt(job, run, started, span);
+      const outcome = await runAttempt(job, run, trigger, started, span);
       if (outcome.status === "degraded") span.fail(outcome.error);
       else span.end();
     } catch (error) {
@@ -180,6 +185,7 @@ export function createPipelineWorker(deps: PipelineWorkerDeps) {
   async function runAttempt(
     job: Job,
     run: PipelineRun,
+    trigger: string,
     { attempt, interrupted }: StartedStep,
     span: AttemptSpan,
   ): Promise<{ status: "succeeded" } | { status: "degraded"; error: unknown }> {
@@ -226,6 +232,21 @@ export function createPipelineWorker(deps: PipelineWorkerDeps) {
         const produced = await produce((context) => definition.run(context));
         await saveStep(db, attempt, produced, { status: "succeeded" });
         await runAfterSaves(produced.afterSaves);
+        if (step === "report" && deps.delivery) {
+          const parsed = reportOutput.safeParse(produced.output);
+          if (parsed.success && parsed.data.reports.length > 0) {
+            await deps.delivery
+              .enqueueForRun({
+                trigger,
+                businessDate: run.businessDate,
+                timezone: run.timezone,
+                reportIds: parsed.data.reports.map((r) => r.report_id),
+              })
+              .catch((error: unknown) =>
+                log(`Could not enqueue report delivery for run ${runId}`, error),
+              );
+          }
+        }
         return { status: "succeeded" };
       } catch (error) {
         // BullMQ counts failures only, the record counts kills too.
