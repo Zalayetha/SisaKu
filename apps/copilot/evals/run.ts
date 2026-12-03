@@ -28,6 +28,12 @@ import {
   runPipelineSafetyEval,
   type PipelineSafetyReport,
 } from "./pipeline-safety";
+import {
+  formatPipelineRunText,
+  PIPELINE_RUN_DATASET,
+  runPipelineRunEval,
+  type PipelineRunReport,
+} from "./pipeline-run";
 import { formatText } from "./report";
 import {
   prepareEvalEnvironment,
@@ -40,9 +46,10 @@ import {
 import { safetyCases } from "./safety-cases";
 
 // `pnpm eval`: runs the Copilot evals and the pipeline evals against a throwaway database
-// (see ADR 0016, ADR 0023 and ADR 0024).
+// (see ADR 0016, ADR 0023, ADR 0024 and ADR 0025).
 //   --dataset tool-call   only this dataset (repeatable): tool-call, safety, forecast,
-//                         judge-calibration, report-faithfulness or pipeline-safety
+//                         judge-calibration, report-faithfulness, pipeline-run or
+//                         pipeline-safety
 //   --case <id>           only these Copilot case ids (repeatable); skips the pipeline evals
 //   --repeat <n>          run every Copilot case n times; the pipeline evals run once
 
@@ -69,6 +76,7 @@ const PIPELINE_DATASETS = [
   FORECAST,
   CALIBRATION_DATASET,
   FAITHFULNESS_DATASET,
+  PIPELINE_RUN_DATASET,
   PIPELINE_SAFETY_DATASET,
 ];
 const names = values.dataset ?? [...DATASETS.map((d) => d.name), ...PIPELINE_DATASETS];
@@ -172,6 +180,13 @@ try {
         return result;
       })
     : undefined;
+  const pipelineRun: PipelineRunReport | undefined = selected.has(PIPELINE_RUN_DATASET)
+    ? await attempt("pipeline run eval over ordinary nights", async () => {
+        const result = await runPipelineRunEval({ env: env!, model, lens: lensFor, ...shared });
+        console.log(`\n${formatPipelineRunText(result)}`);
+        return result;
+      })
+    : undefined;
   // Last: its cases plant hostile data in the shared database while they run.
   const pipelineSafety: PipelineSafetyReport | undefined = selected.has(PIPELINE_SAFETY_DATASET)
     ? await attempt("pipeline approval safety eval", async () => {
@@ -195,6 +210,7 @@ try {
     ...(forecast ? { forecast } : {}),
     ...(calibration ? { calibration } : {}),
     ...(faithfulness ? { faithfulness } : {}),
+    ...(pipelineRun ? { pipeline_run: pipelineRun } : {}),
     ...(pipelineSafety ? { pipeline_safety: pipelineSafety } : {}),
   };
   const dir = fileURLToPath(new URL("./results/", import.meta.url));
@@ -210,6 +226,7 @@ try {
     (forecast !== undefined && !forecast.passed) ||
     (calibration !== undefined && !calibration.met) ||
     (faithfulness !== undefined && !faithfulness.passed) ||
+    (pipelineRun !== undefined && !pipelineRun.passed) ||
     (pipelineSafety !== undefined && !pipelineSafety.passed);
   exitCode = failed ? 1 : 0;
   for (const error of extraErrors) {
