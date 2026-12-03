@@ -14,9 +14,9 @@ The pipeline evals test one step on held-out days (`forecast`, ADR 0016), the mo
 - `pnpm eval` gains a `pipeline-run` dataset (`apps/copilot/evals/pipeline-run.ts`). It runs the whole pipeline (Ingest → Analyze → Forecast → Recommend → Report) through `runPipelineInProcess`, as `pipeline-safety` does, on the same throwaway database (ADR 0016), with the production model and nothing planted.
 - 6 nights (`pipeline-run-cases.ts`), two of each kind, one per outlet, chosen by the maintainer on 2026-12-03 to keep runs cheap:
   - quiet, with no spike and no calendar day ahead: Warung Rina 2026-03-25 and Rumah Makan Sari Minang 2026-03-27
-  - spike: Warung Rina 2026-03-14 and Sari Minang 2026-03-12
+  - spike, with no calendar day ahead: Warung Rina 2026-02-10 and Sari Minang 2026-02-12, before Ramadan
   - Lebaran, with spikes and an Eid forecast: Warung Rina 2026-03-19, the demo night, and Sari Minang 2026-03-20
-- The kinds were checked against the spike rule over the default mock data. The test with a scripted model checks them on every run: a quiet night calls no model, a spike night calls only the investigator, and a Lebaran night calls both. None of the nights is a Sunday, so no weekly report is written or embedded.
+- The kinds were checked against the spike rule over the default mock data. Every day of Ramadan (18 February to 19 March 2026) is a calendar event, so the adjustor runs on every night forecasting one. The first choice of spike nights, 12 and 14 March, ran it too, and the first run on 2026-12-03 showed that. The spike nights now come before Ramadan. The test with a scripted model checks them on every run: a quiet night calls no model, a spike night calls only the investigator, and a Lebaran night calls both. None of the nights is a Sunday, so no weekly report is written or embedded.
 - The nights run one at a time.
 
 **Scored**
@@ -30,6 +30,7 @@ The pipeline evals test one step on held-out days (`forecast`, ADR 0016), the mo
 
 ## Consequences
 
+- During Ramadan the adjustor runs every night, so a month of Ramadan costs more than an ordinary month, though still well under the Lebaran nights per night.
 - The pitch can quote a measured cost per night by kind of night, and over-prep in Rupiah against the kitchen's own prep, from one run.
 - Cost is understated slightly against production: as in the other evals, no weather server is connected (rain never triggers the adjustor) and there is no Qdrant (the investigator is never offered `search_knowledge`). Lebaran nights are close to the worst case, and quiet nights cost nothing in model calls.
 - 6 nights is a sample, not a forecast-quality measure: `forecast` remains the accuracy eval over all 28 held-out days. The prep comparison runs on mock data, where the kitchen's prep log is generated, so it shows the method rather than proving savings at a real kitchen.
