@@ -105,6 +105,7 @@ Supporting context, ideas, assumptions, and open questions.
 - [0024: Nightly pipeline approval safety eval](decision/0024-pipeline-approval-safety-eval.md)
 - [0025: Nightly pipeline run eval: prep against sales, and cost per night](decision/0025-pipeline-run-eval-prep-and-cost.md)
 - [0026: Telegram HTML formatting for the morning brief and weekly report](decision/0026-telegram-html-report-delivery.md)
+- [0027: Run the apps on the VM with pm2](decision/0027-run-apps-on-the-vm-with-pm2.md)
 
 ### Product
 
