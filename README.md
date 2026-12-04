@@ -31,6 +31,21 @@ The Copilot also needs Anvia Lens for tracing: start it from `infra/lens` (see `
 
 The pre-commit hook runs `pnpm lint` and `pnpm typecheck`. CI (`.github/workflows/ci.yml`) runs install, lint, format check, typecheck, test, and build on every push, plus a separate Playwright e2e job.
 
+## Run on the VM
+
+pm2 keeps the Copilot, the worker and Bull Board running (ADR 0027). Start the infrastructure first, since the apps exit without Postgres and Redis:
+
+```sh
+docker compose up -d
+(cd infra/lens && docker compose up -d)
+npm i -g pm2
+pm2 start ecosystem.config.cjs   # copilot, worker, board
+pm2 startup && pm2 save           # run the sudo command `pm2 startup` prints, then save
+pm2 install pm2-logrotate
+```
+
+Deploy: `git pull && pnpm install && pnpm db:migrate && pm2 restart all`. Logs: `pm2 logs <name>`.
+
 Decisions and product notes are in `docs/` (see `AGENTS.md` for the index and format).
 
 ## Layout
