@@ -4,6 +4,7 @@ import {
   computeDeliveryDelayMs,
   createTelegramSender,
   deliverReport,
+  TelegramFormatError,
   type TelegramMessage,
   type TelegramSender,
 } from "./delivery";
@@ -40,6 +41,7 @@ type FakeDbState = {
     kind: "daily_brief" | "weekly_report";
     businessDate: string;
     bodyText: string;
+    bodyHtml?: string[] | null;
     structuredData: unknown;
   } | null;
   recipientRows: Array<{ id: string; telegramUserId: string | null; name: string }>;
@@ -212,6 +214,133 @@ describe("createTelegramSender", () => {
     expect(createTelegramSender({ TELEGRAM_BOT_TOKEN: "   " }, warn)).toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(2);
   });
+
+  function fakeTelegramFetch(respond?: (method: string) => Response) {
+    const calls: Array<{ method: string; body: Record<string, unknown> }> = [];
+    const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const method = String(url).split("/").pop()!;
+      calls.push({ method, body: JSON.parse(String(init?.body ?? "{}")) });
+      const custom = respond?.(method);
+      if (custom) return custom;
+      return Response.json({
+        ok: true,
+        result: {
+          message_id: calls.length,
+          date: 0,
+          chat: { id: 123, type: "private" },
+          text: "x",
+        },
+      });
+    }) as unknown as typeof globalThis.fetch;
+    return { fetch, calls };
+  }
+
+  it("sends a formatted message straight to the Bot API with parse_mode HTML", async () => {
+    const { fetch, calls } = fakeTelegramFetch();
+    const sender = createTelegramSender({ TELEGRAM_BOT_TOKEN: "123:abc" }, vi.fn(), { fetch })!;
+
+    await sender.send("123", { text: "<b>Ringkasan Pagi</b>", format: "html" });
+
+    expect(calls).toEqual([
+      {
+        method: "sendMessage",
+        body: { chat_id: "123", text: "<b>Ringkasan Pagi</b>", parse_mode: "HTML" },
+      },
+    ]);
+  });
+
+  it("keeps approval cards on the channel with their buttons and no parse_mode", async () => {
+    const { fetch, calls } = fakeTelegramFetch();
+    const sender = createTelegramSender({ TELEGRAM_BOT_TOKEN: "123:abc" }, vi.fn(), { fetch })!;
+
+    await sender.send("123", { text: "Setujui?", actions: [{ id: "a:1", label: "Setuju" }] });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.method).toBe("sendMessage");
+    expect(calls[0]?.body.parse_mode).toBeUndefined();
+    expect(calls[0]?.body.reply_markup).toBeDefined();
+  });
+
+  it("raises TelegramFormatError when Telegram cannot parse the HTML, and a plain error otherwise", async () => {
+    const parseError = fakeTelegramFetch(() =>
+      Response.json(
+        {
+          ok: false,
+          error_code: 400,
+          description: "Bad Request: can't parse entities: unclosed tag",
+        },
+        { status: 400 },
+      ),
+    );
+    const parseSender = createTelegramSender({ TELEGRAM_BOT_TOKEN: "123:abc" }, vi.fn(), {
+      fetch: parseError.fetch,
+    })!;
+    await expect(parseSender.send("123", { text: "<b>x", format: "html" })).rejects.toBeInstanceOf(
+      TelegramFormatError,
+    );
+
+    const tooLong = fakeTelegramFetch(() =>
+      Response.json(
+        { ok: false, error_code: 400, description: "Bad Request: message is too long" },
+        { status: 400 },
+      ),
+    );
+    const tooLongSender = createTelegramSender({ TELEGRAM_BOT_TOKEN: "123:abc" }, vi.fn(), {
+      fetch: tooLong.fetch,
+    })!;
+    await expect(
+      tooLongSender.send("123", { text: "<b>x</b>", format: "html" }),
+    ).rejects.toBeInstanceOf(TelegramFormatError);
+
+    const rateLimited = fakeTelegramFetch(() =>
+      Response.json(
+        {
+          ok: false,
+          error_code: 429,
+          description: "Too Many Requests: retry after 0",
+          parameters: { retry_after: 0 },
+        },
+        { status: 429 },
+      ),
+    );
+    const rateSender = createTelegramSender({ TELEGRAM_BOT_TOKEN: "123:abc" }, vi.fn(), {
+      fetch: rateLimited.fetch,
+    })!;
+    const error = await rateSender
+      .send("123", { text: "<b>x</b>", format: "html" })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(TelegramFormatError);
+    expect(String(error)).toContain("429");
+    // It waited and tried again before giving up, as @anvia/telegram does.
+    expect(rateLimited.calls.length).toBe(4);
+  });
+
+  it("waits out a rate limit and sends the formatted message once Telegram allows it", async () => {
+    let limited = true;
+    const { fetch, calls } = fakeTelegramFetch(() => {
+      if (!limited) return undefined as unknown as Response;
+      limited = false;
+      return Response.json(
+        { ok: false, error_code: 429, parameters: { retry_after: 0 } },
+        { status: 429 },
+      );
+    });
+    const sender = createTelegramSender({ TELEGRAM_BOT_TOKEN: "123:abc" }, vi.fn(), { fetch })!;
+
+    await sender.send("123", { text: "<b>Ringkasan Pagi</b>", format: "html" });
+
+    expect(calls).toHaveLength(2);
+  });
+
+  it("counts a 200 answer as sent even when its body cannot be read", async () => {
+    const { fetch, calls } = fakeTelegramFetch(() => new Response("<html>proxy</html>"));
+    const sender = createTelegramSender({ TELEGRAM_BOT_TOKEN: "123:abc" }, vi.fn(), { fetch })!;
+
+    await sender.send("123", { text: "<b>x</b>", format: "html" });
+
+    expect(calls).toHaveLength(1);
+  });
 });
 
 describe("deliverReport", () => {
@@ -264,6 +393,99 @@ describe("deliverReport", () => {
     const delivery = state.deliveries.get(`${DAILY_REPORT_ID}:${MANAGER_1_ID}`);
     expect(delivery).toMatchObject({ status: "sent", attempts: 1, error: null });
     expect(delivery?.sentAt).toBeInstanceOf(Date);
+  });
+
+  it("sends each HTML part in order as formatted messages before the approval cards", async () => {
+    const state: FakeDbState = {
+      reportRow: {
+        id: DAILY_REPORT_ID,
+        runId: RUN_ID,
+        outletId: OUTLET_ID,
+        kind: "daily_brief",
+        businessDate: "2026-11-29",
+        bodyText: "Ringkasan Pagi — Warung Nusantara",
+        bodyHtml: [
+          "<b>Ringkasan Pagi</b>\n\n🗑️ <b>Waste Kemarin</b>",
+          "🍳 <b>Rekomendasi Prep</b>",
+        ],
+        structuredData: sampleDailyStructuredData(),
+      },
+      recipientRows: [{ id: MANAGER_1_ID, telegramUserId: "tg-mgr-1", name: "Budi" }],
+      pendingRecRows: [
+        {
+          id: REC_PENDING_ID,
+          itemName: "Ayam Bakar Madu",
+          prepQty: 20,
+          confidence: 0.75,
+          targetDate: "2026-11-30",
+        },
+      ],
+      deliveries: new Map(),
+    };
+    const sent: TelegramMessage[] = [];
+    const sender: TelegramSender = {
+      async send(_to, message) {
+        sent.push(message);
+      },
+    };
+
+    await deliverReport({ db: makeFakeDb(state), reportId: DAILY_REPORT_ID, sender });
+
+    expect(sent.slice(0, 2)).toEqual([
+      { text: "<b>Ringkasan Pagi</b>\n\n🗑️ <b>Waste Kemarin</b>", format: "html" },
+      { text: "🍳 <b>Rekomendasi Prep</b>", format: "html" },
+    ]);
+    expect(sent).toHaveLength(3);
+    expect(sent[2]?.actions).toHaveLength(2);
+    expect(sent[2]?.format).toBeUndefined();
+    expect(state.deliveries.get(`${DAILY_REPORT_ID}:${MANAGER_1_ID}`)?.status).toBe("sent");
+  });
+
+  it("sends the rejected part and the rest without tags, never repeating parts already sent", async () => {
+    const state: FakeDbState = {
+      reportRow: {
+        id: DAILY_REPORT_ID,
+        runId: RUN_ID,
+        outletId: OUTLET_ID,
+        kind: "daily_brief",
+        businessDate: "2026-11-29",
+        bodyText: "Ringkasan Pagi — Warung Nusantara (plain)",
+        bodyHtml: [
+          "<b>Ringkasan Pagi</b>",
+          "📈 <b>Lonjakan Waste</b>\n<i>Prep &lt; penjualan</i>",
+          // A stray unescaped "<": only the renderer's own tags are removed, never the reader's text.
+          "🍳 <b>Rekomendasi Prep</b>\nPrep <20 porsi, penjualan 35 porsi</i>",
+        ],
+        structuredData: sampleDailyStructuredData(),
+      },
+      recipientRows: [{ id: MANAGER_1_ID, telegramUserId: "tg-mgr-1", name: "Budi" }],
+      pendingRecRows: [],
+      deliveries: new Map(),
+    };
+    const sent: TelegramMessage[] = [];
+    const sender: TelegramSender = {
+      async send(_to, message) {
+        if (message.format === "html" && message.text.includes("Lonjakan")) {
+          throw new TelegramFormatError("Bad Request: can't parse entities");
+        }
+        sent.push(message);
+      },
+    };
+    const warn = vi.fn();
+
+    await deliverReport({ db: makeFakeDb(state), reportId: DAILY_REPORT_ID, sender, log: warn });
+
+    expect(sent).toEqual([
+      { text: "<b>Ringkasan Pagi</b>", format: "html" },
+      { text: "📈 Lonjakan Waste\nPrep < penjualan" },
+      { text: "🍳 Rekomendasi Prep\nPrep <20 porsi, penjualan 35 porsi" },
+    ]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(state.deliveries.get(`${DAILY_REPORT_ID}:${MANAGER_1_ID}`)).toMatchObject({
+      status: "sent",
+      attempts: 1,
+      error: null,
+    });
   });
 
   it("sends weekly_report strictly to owners with no approval cards and skips cleanly with warning when no owner has telegram_user_id", async () => {
