@@ -829,6 +829,225 @@ describe("createReportStep — daily brief", () => {
   });
 });
 
+describe("createReportStep — Telegram HTML", () => {
+  it("persists the daily brief as a formatted Telegram HTML message", async () => {
+    const { context, dbState, flushSaves } = makeBaseContext();
+    await createReportStep().run(context);
+    await flushSaves();
+
+    const parts = dbState.insertedReports[0]!.bodyHtml as string[];
+    expect(parts).toHaveLength(1);
+    const html = parts[0]!;
+
+    expect(html.startsWith("<b>Ringkasan Pagi — Warung Nusantara Kemang</b>\n")).toBe(true);
+    expect(html).toContain("<i>Tanggal data: 2026-06-05 · Rencana prep: 2026-06-06</i>");
+    expect(html).toContain("🗑️ <b>Waste Kemarin</b>");
+    expect(html).toContain("Biaya: <b>Rp 210.000</b>");
+    expect(html).toContain("Berat: <b>3,5 kg</b> (2 entri)");
+    expect(html).toContain("CO₂e: <b>19,17 kg CO₂e</b> (estimasi)");
+    expect(html).toContain("📈 <b>Lonjakan Waste</b>");
+    expect(html).toContain(
+      "<b>Ayam Bakar Madu</b>: <b>2,5 kg</b> (rata-rata <b>0,8 kg</b> dari 10 hari)\n<i>Prep 40 porsi saat penjualan turun menjadi 25 porsi (source: prep_logs).</i>",
+    );
+    expect(html).toContain("🍳 <b>Rekomendasi Prep (2026-06-06)</b>");
+    expect(html).toContain(
+      "<b>Ayam Bakar Madu</b>: <b>20 porsi</b> 🔔 perlu persetujuan\nbiasa <b>35 porsi</b> · -42,9% · keyakinan 75%\n<i>Kurangi prep setelah lonjakan waste kemarin</i>",
+    );
+    expect(html).toContain(
+      "⏳ Menunggu persetujuan: 1 item (perubahan >30%).".replace(">", "&gt;"),
+    );
+    // The CO₂e note and emission sources sit in a quiet italic footer at the end.
+    expect(html.trimEnd().endsWith(`${ESTIMATE_NOTE_ID}</i>`)).toBe(true);
+    expect(html).toContain("<i>Sumber faktor emisi: Our World in Data / IPCC 2006");
+    expect(html).not.toContain(" | ");
+  });
+
+  it("escapes outlet names, item names and explanations so Telegram shows them as written", async () => {
+    const { context, dbState, flushSaves } = makeBaseContext({
+      dbState: {
+        outletName: "Dapur <Bu> Sri & Co",
+        recommendationRows: [
+          {
+            id: REC_NASI_ID,
+            forecastId: FORECAST_NASI_ID,
+            itemId: ITEM_NASI_ID,
+            itemName: "Nasi <b>Goreng</b>",
+            prepQty: 45,
+            confidence: 0.9,
+            status: "not_required",
+          },
+        ],
+      },
+      analyze: {
+        waste_by_item: [],
+        waste_by_cause: [],
+        spikes: [
+          {
+            item_id: ITEM_AYAM_ID,
+            item_name: "Ayam & Sambal",
+            waste_kg: 2.5,
+            average_kg: 0.8,
+            days_counted: 10,
+            investigated: true,
+            explanation: { kind: "over_prep", evidence: "Prep < penjualan? Tidak: prep > 40." },
+          },
+        ],
+      },
+    });
+    await createReportStep().run(context);
+    await flushSaves();
+
+    const html = (dbState.insertedReports[0]!.bodyHtml as string[]).join("\n\n");
+    expect(html).toContain("<b>Ringkasan Pagi — Dapur &lt;Bu&gt; Sri &amp; Co</b>");
+    expect(html).toContain("<b>Nasi &lt;b&gt;Goreng&lt;/b&gt;</b>");
+    expect(html).toContain("<b>Ayam &amp; Sambal</b>");
+    expect(html).toContain("<i>Prep &lt; penjualan? Tidak: prep &gt; 40.</i>");
+  });
+
+  it("splits a long brief into messages under 4096 characters, only between whole items", async () => {
+    const count = 40;
+    const ids = Array.from({ length: count }, (_, i) => {
+      const n = String(i).padStart(12, "0");
+      return {
+        rec: `77777777-7777-4777-8777-${n}`,
+        forecast: `55555555-5555-4555-8555-${n}`,
+        item: `33333333-3333-4333-8333-${n}`,
+        name: `Menu ${String(i).padStart(2, "0")}`,
+      };
+    });
+    const { context, dbState, flushSaves } = makeBaseContext({
+      dbState: {
+        recommendationRows: ids.map((id, i) => ({
+          id: id.rec,
+          forecastId: id.forecast,
+          itemId: id.item,
+          itemName: id.name,
+          prepQty: 20 + i,
+          confidence: 0.8,
+          status: "not_required" as const,
+        })),
+      },
+      recommend: {
+        target_date: "2026-06-06",
+        total_items: count,
+        pending_approval_count: 0,
+        items: ids.map((id, i) => ({
+          recommendation_id: id.rec,
+          forecast_id: id.forecast,
+          item_id: id.item,
+          usual_prep_qty: 20 + i,
+          change_pct: 0,
+          requires_approval: false,
+          reason: `Alasan panjang untuk ${id.name}: `.padEnd(160, "penjualan stabil "),
+        })),
+      },
+    });
+    await createReportStep().run(context);
+    await flushSaves();
+
+    const parts = dbState.insertedReports[0]!.bodyHtml as string[];
+    expect(parts.length).toBeGreaterThan(1);
+    for (const part of parts) {
+      expect(part.length).toBeLessThanOrEqual(4096);
+      for (const tag of ["b", "i"]) {
+        expect(part.split(`<${tag}>`).length).toBe(part.split(`</${tag}>`).length);
+      }
+    }
+    expect(parts[0]!.startsWith("<b>Ringkasan Pagi")).toBe(true);
+    // Every recommendation appears exactly once, in order, across the messages.
+    const all = parts.join("\n\n");
+    const positions = ids.map((id) => all.indexOf(`<b>${id.name}</b>`));
+    expect(positions.every((p) => p >= 0)).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    // A continued section repeats its heading.
+    expect(parts.filter((p) => p.includes("🍳 <b>Rekomendasi Prep")).length).toBeGreaterThan(1);
+  });
+
+  it("clips a very long explanation so every message fits, and the clipped brief still verifies", async () => {
+    const longEvidence = "Prep 40 porsi saat penjualan turun menjadi 25 porsi. ".repeat(120);
+    const { context, dbState, flushSaves } = makeBaseContext({
+      analyze: {
+        waste_by_item: [],
+        waste_by_cause: [],
+        spikes: [
+          {
+            item_id: ITEM_AYAM_ID,
+            item_name: "Ayam Bakar Madu",
+            waste_kg: 2.5,
+            average_kg: 0.8,
+            days_counted: 10,
+            investigated: true,
+            explanation: { kind: "over_prep", evidence: longEvidence },
+          },
+        ],
+      },
+    });
+    await createReportStep().run(context);
+    await flushSaves();
+
+    const saved = dbState.insertedReports[0]!;
+    const parts = saved.bodyHtml as string[];
+    for (const part of parts) expect(part.length).toBeLessThanOrEqual(4096);
+    expect(parts.join("")).toContain("…</i>");
+    expect(parts.join("")).not.toContain(longEvidence.trim());
+    // The plain-text body keeps the full explanation.
+    expect(String(saved.bodyText)).toContain(longEvidence.trim());
+  });
+
+  it("puts every Rupiah, kilogram and portion figure in bold", async () => {
+    const { context, dbState, flushSaves } = makeBaseContext();
+    await createReportStep().run(context);
+    await flushSaves();
+
+    const html = (dbState.insertedReports[0]!.bodyHtml as string[]).join("\n\n");
+    expect(html).toContain("(rata-rata <b>0,8 kg</b> dari 10 hari)");
+    expect(html).toContain("biasa <b>35 porsi</b>");
+    expect(html).toContain("Tanpa faktor emisi (tidak termasuk CO₂e): sauce (<b>1 kg</b>)");
+  });
+
+  it("fails verifyReportNumbers when a number in the HTML body is tampered", async () => {
+    const { context, dbState, flushSaves } = makeBaseContext();
+    await createReportStep().run(context);
+    await flushSaves();
+
+    const saved = dbState.insertedReports[0]!;
+    const report = {
+      runId: RUN_ID,
+      outletId: OUTLET_ID,
+      kind: "daily_brief" as const,
+      periodStart: "2026-06-05",
+      periodEnd: "2026-06-05",
+      bodyText: String(saved.bodyText),
+      bodyMarkdown: String(saved.bodyMarkdown),
+      structuredData: saved.structuredData as DailyBriefData,
+    };
+    const parts = saved.bodyHtml as string[];
+
+    const valid = await verifyReportNumbers({
+      report: { ...report, bodyHtml: parts },
+      db: context.db,
+      servers: context.servers,
+    });
+    expect(valid.ok).toBe(true);
+
+    const tampered = await verifyReportNumbers({
+      report: {
+        ...report,
+        bodyHtml: parts.map((p) =>
+          p
+            .replace("<b>Rp 210.000</b>", "<b>Rp 999.000</b>")
+            .replace("<b>45 porsi</b>", "<b>4 porsi</b>"),
+        ),
+      },
+      db: context.db,
+      servers: context.servers,
+    });
+    expect(tampered.ok).toBe(false);
+    expect(tampered.mismatchFields).toContain("bodyHtml.idr");
+    expect(tampered.mismatchFields).toContain("bodyHtml.porsi");
+  });
+});
+
 describe("summarizeEmissionSources", () => {
   const seeded = (product: string) =>
     `Production: Our World in Data ghg-per-kg-poore (Poore & Nemecek 2018) product "${product}" per kg raw product. Landfill: 1.134 = DOC 0.15 x ... (IPCC 2019 Refinement Vol 5 Ch 3); see docs/decision/0011.`;
@@ -1237,6 +1456,77 @@ describe("createReportStep — weekly owner report", () => {
     expect(md).toContain("sauce (1 kg)");
     expect(md).toContain("chunk_id: storage-01");
     expect(md).not.toContain("Gado-Gado");
+  });
+
+  it("persists the weekly owner report as a formatted Telegram HTML message without pipes", async () => {
+    const { context, dbState, flushSaves } = makeBaseContext({
+      businessDate: SUNDAY,
+      dbState: {
+        weeklyAnalyzeRows: [
+          {
+            businessDate: "2026-11-25",
+            output: {
+              waste_by_item: [],
+              waste_by_cause: [],
+              spikes: [
+                {
+                  item_id: ITEM_RENDANG_ID,
+                  item_name: "Rendang Sapi",
+                  waste_kg: 2.1,
+                  average_kg: 0.5,
+                  days_counted: 12,
+                  investigated: true,
+                  explanation: { kind: "spoilage", evidence: "Chiller suhu naik." },
+                },
+              ],
+            } satisfies AnalyzeOutput,
+          },
+        ],
+      },
+    });
+    await createReportStep().run({ ...context, servers: makeSundayServers() });
+    await flushSaves();
+
+    const weeklyRow = dbState.insertedReports.find((r) => r.kind === "weekly_report")!;
+    const parts = weeklyRow.bodyHtml as string[];
+    expect(parts).toHaveLength(1);
+    const html = parts[0]!;
+
+    expect(html.startsWith("<b>Laporan Mingguan Pemilik — Warung Nusantara Kemang</b>\n")).toBe(
+      true,
+    );
+    expect(html).toContain(`<i>Periode: ${WEEK_START} s.d. ${SUNDAY} (2026-w48)</i>`);
+    expect(html).toContain("🗑️ <b>Waste Minggu Ini</b>");
+    expect(html).toContain("Biaya: <b>Rp 1.420.000</b>");
+    expect(html).toContain("CO₂e: <b>122,5 kg CO₂e</b> (estimasi)");
+    expect(html).toContain("🎯 <b>5 Menu Prioritas untuk Diperbaiki</b>");
+    expect(html).toContain(
+      "<b>1. Rendang Sapi</b>\n<b>Rp 400.000</b> · <b>4 kg</b> · <b>62,5 kg CO₂e</b> (estimasi) · Penyebab utama: Basi",
+    );
+    expect(html).toContain("🔁 <b>Penyebab Waste Berulang</b>");
+    expect(html).toContain("📈 <b>Lonjakan Waste Minggu Ini</b>");
+    expect(html).toContain(
+      "<b>Rendang Sapi</b> (2026-11-25): <b>2,1 kg</b> (rata-rata <b>0,5 kg</b> dari 12 hari)\n<i>Chiller suhu naik.</i>",
+    );
+    expect(html.trimEnd().endsWith(`${ESTIMATE_NOTE_ID}</i>`)).toBe(true);
+    expect(html).not.toContain(" | ");
+
+    const tampered = await verifyReportNumbers({
+      report: {
+        runId: RUN_ID,
+        outletId: OUTLET_ID,
+        kind: "weekly_report",
+        periodStart: WEEK_START,
+        periodEnd: SUNDAY,
+        bodyText: String(weeklyRow.bodyText),
+        bodyMarkdown: String(weeklyRow.bodyMarkdown),
+        bodyHtml: [html.replace("<b>Rp 400.000</b>", "<b>Rp 401.000</b>")],
+        structuredData: weeklyRow.structuredData as WeeklyReportData,
+      },
+      db: context.db,
+      servers: makeSundayServers(),
+    });
+    expect(tampered.mismatchFields).toContain("bodyHtml.idr");
   });
 
   it("fails verifyReportNumbers when weekly structured metrics, top-5 rank/cause, or rendered Markdown numbers are tampered", async () => {
