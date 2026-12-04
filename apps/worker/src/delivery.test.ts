@@ -294,7 +294,12 @@ describe("createTelegramSender", () => {
 
     const rateLimited = fakeTelegramFetch(() =>
       Response.json(
-        { ok: false, error_code: 429, description: "Too Many Requests: retry after 5" },
+        {
+          ok: false,
+          error_code: 429,
+          description: "Too Many Requests: retry after 0",
+          parameters: { retry_after: 0 },
+        },
         { status: 429 },
       ),
     );
@@ -307,6 +312,34 @@ describe("createTelegramSender", () => {
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(TelegramFormatError);
     expect(String(error)).toContain("429");
+    // It waited and tried again before giving up, as @anvia/telegram does.
+    expect(rateLimited.calls.length).toBe(4);
+  });
+
+  it("waits out a rate limit and sends the formatted message once Telegram allows it", async () => {
+    let limited = true;
+    const { fetch, calls } = fakeTelegramFetch(() => {
+      if (!limited) return undefined as unknown as Response;
+      limited = false;
+      return Response.json(
+        { ok: false, error_code: 429, parameters: { retry_after: 0 } },
+        { status: 429 },
+      );
+    });
+    const sender = createTelegramSender({ TELEGRAM_BOT_TOKEN: "123:abc" }, vi.fn(), { fetch })!;
+
+    await sender.send("123", { text: "<b>Ringkasan Pagi</b>", format: "html" });
+
+    expect(calls).toHaveLength(2);
+  });
+
+  it("counts a 200 answer as sent even when its body cannot be read", async () => {
+    const { fetch, calls } = fakeTelegramFetch(() => new Response("<html>proxy</html>"));
+    const sender = createTelegramSender({ TELEGRAM_BOT_TOKEN: "123:abc" }, vi.fn(), { fetch })!;
+
+    await sender.send("123", { text: "<b>x</b>", format: "html" });
+
+    expect(calls).toHaveLength(1);
   });
 });
 
@@ -420,7 +453,8 @@ describe("deliverReport", () => {
         bodyHtml: [
           "<b>Ringkasan Pagi</b>",
           "📈 <b>Lonjakan Waste</b>\n<i>Prep &lt; penjualan</i>",
-          "🍳 <b>Rekomendasi Prep</b>",
+          // A stray unescaped "<": only the renderer's own tags are removed, never the reader's text.
+          "🍳 <b>Rekomendasi Prep</b>\nPrep <20 porsi, penjualan 35 porsi</i>",
         ],
         structuredData: sampleDailyStructuredData(),
       },
@@ -444,7 +478,7 @@ describe("deliverReport", () => {
     expect(sent).toEqual([
       { text: "<b>Ringkasan Pagi</b>", format: "html" },
       { text: "📈 Lonjakan Waste\nPrep < penjualan" },
-      { text: "🍳 Rekomendasi Prep" },
+      { text: "🍳 Rekomendasi Prep\nPrep <20 porsi, penjualan 35 porsi" },
     ]);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(state.deliveries.get(`${DAILY_REPORT_ID}:${MANAGER_1_ID}`)).toMatchObject({

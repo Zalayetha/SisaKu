@@ -32,12 +32,21 @@ export const DELIVERY_ATTEMPTS = 4;
 const DELIVERY_BACKOFF_MS = 10_000;
 const DELIVERY_STOP_WAIT_MS = 15_000;
 
-export type TelegramMessage = {
-  readonly text: string;
-  readonly actions?: readonly ApprovalCardAction[];
-  /** `html` sends the text as Telegram HTML (ADR 0026); otherwise it is shown as written. */
-  readonly format?: "html";
-};
+/**
+ * A message for the `TelegramSender`. `format: "html"` sends the text as Telegram HTML (ADR 0026)
+ * and carries no buttons; otherwise the text is shown as written and may carry actions.
+ */
+export type TelegramMessage =
+  | {
+      readonly text: string;
+      readonly actions?: readonly ApprovalCardAction[];
+      readonly format?: undefined;
+    }
+  | {
+      readonly text: string;
+      readonly actions?: never;
+      readonly format: "html";
+    };
 
 /**
  * Telegram refused a formatted message (`400 can't parse entities` or `message is too long`), so
@@ -173,29 +182,46 @@ export function createTelegramSender(
   };
 }
 
-/** Sends one Telegram HTML message through the Bot API's `sendMessage` (ADR 0026). */
+/** Rate-limit retries per message, as `@anvia/telegram` makes for the messages it sends. */
+const RATE_LIMIT_RETRIES = 3;
+/** How long one `sendMessage` call may take before it is abandoned. */
+const SEND_TIMEOUT_MS = 30_000;
+
+/**
+ * Sends one Telegram HTML message through the Bot API's `sendMessage` (ADR 0026). A 429 is waited
+ * out for Telegram's `retry_after` and tried again, up to `RATE_LIMIT_RETRIES` times.
+ */
 async function sendHtmlMessage(
   fetchImpl: typeof globalThis.fetch,
   token: string,
   chatId: string,
   text: string,
 ): Promise<void> {
-  const response = await fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, text, parse_mode: "HTML" }),
-  });
-  const body = (await response.json().catch(() => ({}))) as {
-    ok?: boolean;
-    description?: string;
-  };
-  if (response.ok && body.ok) return;
-  // Never put the token (part of the URL) in the error.
-  const description = body.description ?? response.statusText;
-  if (response.status === 400 && /can't parse entities|message is too long/i.test(description)) {
-    throw new TelegramFormatError(`Telegram sendMessage rejected the HTML: ${description}`);
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text, parse_mode: "HTML" }),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+    // Telegram answers 200 only when it sent the message; an unreadable body must not resend it.
+    if (response.ok) return;
+    const body = (await response.json().catch(() => ({}))) as {
+      description?: string;
+      parameters?: { retry_after?: number };
+    };
+    // Never put the token (part of the URL) in the error.
+    const description = body.description ?? response.statusText;
+    if (response.status === 429 && attempt < RATE_LIMIT_RETRIES) {
+      const waitSeconds = body.parameters?.retry_after ?? 1;
+      await new Promise((resolve) => setTimeout(resolve, waitSeconds * 1000));
+      continue;
+    }
+    if (response.status === 400 && /can't parse entities|message is too long/i.test(description)) {
+      throw new TelegramFormatError(`Telegram sendMessage rejected the HTML: ${description}`);
+    }
+    throw new Error(`Telegram sendMessage failed (${response.status}): ${description}`);
   }
-  throw new Error(`Telegram sendMessage failed (${response.status}): ${description}`);
 }
 
 /**
@@ -421,7 +447,7 @@ export async function deliverReport(options: {
     try {
       await sendReportMessages(sender, recipient.telegramUserId, reportMessages, (error) =>
         warn(
-          `Telegram rejected the HTML of report ${report.id}; sent the rest without formatting.`,
+          `Telegram rejected the HTML of report ${report.id}; sending the rest without formatting.`,
           error,
         ),
       );

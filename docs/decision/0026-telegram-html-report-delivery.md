@@ -44,13 +44,16 @@ This extends ADR 0022; nothing there is replaced.
   `body_text` (clipped free text included). A mismatch fails the Report step, so ADR 0022's rule
   that only verified text is delivered still holds.
 - **Direct Bot API for formatted messages.** The `TelegramSender` sends a message marked `html`
-  with the Bot API's `sendMessage` and `parse_mode: "HTML"`. Approval cards and failed-run alerts
-  keep going through `@anvia/telegram`, unformatted.
+  with the Bot API's `sendMessage` and `parse_mode: "HTML"`, waiting out a `429` for Telegram's
+  `retry_after` up to three times as `@anvia/telegram` does, with a 30-second timeout per call. An
+  HTML message carries no buttons. Approval cards and failed-run alerts keep going through
+  `@anvia/telegram`, unformatted.
 - **Delivery.** The delivery job sends each `body_html` part in order, then the approval cards.
   Reports persisted before this change have no `body_html` and go out as `body_text`.
 - **Fallback.** A `400 can't parse entities` or `message is too long` becomes a
   `TelegramFormatError`. Delivery then logs a warning and sends that part and every later part with
-  the tags removed, and records the recipient `sent`. The reader gets the same layout without bold
+  the renderer's `<b>` and `<i>` tags removed (nothing else, so a stray `<` keeps the text after it),
+  and records the recipient `sent`. The reader gets the same layout without bold
   and italic, which is exactly the text verification checked, and no part already sent is repeated.
   `body_text` goes to Telegram only for reports persisted before this change.
 
@@ -59,11 +62,11 @@ This extends ADR 0022; nothing there is replaced.
 - Briefs and weekly reports are easier to scan on a phone, with no extra LLM cost.
 - `body_text` and `body_markdown` are unchanged, so weekly RAG ingestion and the report-numbers eval
   (which reads `body_text`) are unaffected.
-- Formatted reports bypass `@anvia/telegram`'s rate-limit retry; a failure surfaces as an error and
-  the BullMQ delivery job retries it, as before.
+- The direct sender repeats `@anvia/telegram`'s rate-limit retry in its own code, and the two have
+  to be kept in step.
 - Delivery state is per recipient, not per part. If a multi-part report fails on a later part for a
-  reason other than formatting (a network error, a rate limit), the BullMQ retry sends the earlier
-  parts again. ADR 0022 already accepts at-least-once delivery for a recipient interrupted
+  reason other than formatting (a network error, a rate limit that outlasts the retries), the
+  BullMQ retry sends the earlier parts again. ADR 0022 already accepts at-least-once delivery for a recipient interrupted
   mid-fanout.
 - Open question: PDF delivery of the weekly report, for owners who print or forward it. Revisit once
   the formatted messages have been seen in use.
