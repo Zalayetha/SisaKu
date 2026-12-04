@@ -6,6 +6,7 @@ import type { QueryWasteInput, QueryWasteOutput } from "@sisaku/kitchen-mcp";
 import { eq } from "drizzle-orm";
 import type { WasteSpike } from "./analyze";
 import type { IngestGap } from "./ingest";
+import { clipFreeText, htmlToPlainText } from "./report-html";
 import type { Db } from "./runs";
 
 export type DailyBriefSpike = WasteSpike;
@@ -111,6 +112,8 @@ type VerifiableReportBase = {
   readonly periodEnd: string;
   readonly bodyText: string;
   readonly bodyMarkdown: string;
+  /** Telegram HTML parts; checked as the plain text Telegram shows (ADR 0026). */
+  readonly bodyHtml?: readonly string[];
 };
 
 export type VerifiableReport = VerifiableReportBase &
@@ -162,8 +165,22 @@ function closeEnough(actual: number, expected: number, tolerance: number): boole
   return Math.abs(actual - expected) <= tolerance;
 }
 
+/** Free text as it may appear: whole in the plain bodies, clipped in the HTML parts (ADR 0026). */
+function withClipped(text: string | undefined): string[] {
+  if (!text) return [];
+  const clipped = clipFreeText(text);
+  return clipped === text ? [text] : [text, clipped];
+}
+
+type RenderedLabel = "bodyText" | "bodyMarkdown" | "bodyHtml";
+
+/** The HTML parts as one plain text, the way Telegram shows them. */
+function htmlPartsText(parts: readonly string[]): string {
+  return parts.map(htmlToPlainText).join("\n\n");
+}
+
 type RenderedMetricExpectations = {
-  readonly label: "bodyText" | "bodyMarkdown";
+  readonly label: RenderedLabel;
   readonly text: string;
   readonly requiredTokens: ReadonlyArray<{ readonly field: string; readonly token: string }>;
   readonly freeTextValues: readonly string[];
@@ -284,7 +301,7 @@ function verifyRenderedMetrics(
  * is present. Excludes free-text explanation/reason lines so narrative prose does not false-positive.
  */
 function verifyRenderedText(
-  label: "bodyText" | "bodyMarkdown",
+  label: RenderedLabel,
   text: string,
   data: DailyBriefData,
   recordMismatch: (field: string, detail: string) => void,
@@ -334,8 +351,11 @@ function verifyRenderedText(
         data.waste.estimate_note,
         ...data.waste.emission_sources,
         ...data.waste.uncovered_categories.map((u) => u.food_category),
-        ...data.spikes.flatMap((s) => [s.item_name, s.explanation.evidence?.trim() ?? ""]),
-        ...data.recommendations.flatMap((r) => [r.item_name, r.reason]),
+        ...data.spikes.flatMap((s) => [
+          s.item_name,
+          ...withClipped(s.explanation.evidence?.trim()),
+        ]),
+        ...data.recommendations.flatMap((r) => [r.item_name, ...withClipped(r.reason)]),
       ],
       allowedIdr: [Math.round(data.waste.cost_idr)],
       allowedCo2e: [data.waste.co2e_kg_estimate],
@@ -363,7 +383,7 @@ function verifyRenderedText(
 }
 
 function verifyWeeklyRenderedText(
-  label: "bodyText" | "bodyMarkdown",
+  label: RenderedLabel,
   text: string,
   data: WeeklyReportData,
   recordMismatch: (field: string, detail: string) => void,
@@ -410,7 +430,10 @@ function verifyWeeklyRenderedText(
         ...data.waste.uncovered_categories.map((u) => u.food_category),
         ...data.top_items.flatMap((i) => [i.item_name, i.primary_cause]),
         ...data.recurring_causes.map((c) => c.cause),
-        ...data.spikes.flatMap((s) => [s.item_name, s.explanation.evidence?.trim() ?? ""]),
+        ...data.spikes.flatMap((s) => [
+          s.item_name,
+          ...withClipped(s.explanation.evidence?.trim()),
+        ]),
       ],
       allowedIdr: [
         Math.round(data.waste.cost_idr),
@@ -665,6 +688,9 @@ async function verifyWeeklyReportNumbers(
 
   verifyWeeklyRenderedText("bodyText", report.bodyText, data, recordMismatch);
   verifyWeeklyRenderedText("bodyMarkdown", report.bodyMarkdown, data, recordMismatch);
+  if (report.bodyHtml) {
+    verifyWeeklyRenderedText("bodyHtml", htmlPartsText(report.bodyHtml), data, recordMismatch);
+  }
 }
 
 /**
@@ -800,6 +826,9 @@ export async function verifyReportNumbers({
 
   verifyRenderedText("bodyText", report.bodyText, data, recordMismatch);
   verifyRenderedText("bodyMarkdown", report.bodyMarkdown, data, recordMismatch);
+  if (report.bodyHtml) {
+    verifyRenderedText("bodyHtml", htmlPartsText(report.bodyHtml), data, recordMismatch);
+  }
 
   return {
     ok: mismatches.length === 0,
