@@ -39,6 +39,7 @@ import {
   type WeeklyReportSpike,
   type WeeklyReportTopItem,
 } from "./report-verify";
+import { clipFreeText, escapeHtml, packHtmlParts, type HtmlSection } from "./report-html";
 import type { StepDefinition } from "./steps";
 
 export {
@@ -168,7 +169,109 @@ function buildDegradedNotices(
   return notices;
 }
 
-function renderDailyBrief(data: DailyBriefData): { bodyText: string; bodyMarkdown: string } {
+type RenderedReport = { bodyText: string; bodyMarkdown: string; bodyHtml: string[] };
+
+/** A spike's explanation as the reader sees it, with a fallback when Analyze could not explain it. */
+function spikeEvidence(spike: { explanation: { evidence?: string | null | undefined } }): string {
+  const evidence = spike.explanation.evidence?.trim();
+  return evidence && evidence.length > 0 ? evidence : UNEXPLAINED_FALLBACK;
+}
+
+/** The quiet italic footer: emission factor sources and the CO₂e estimate note. */
+function htmlFooter(emissionSources: readonly string[]): HtmlSection {
+  const lines: string[] = [];
+  if (emissionSources.length > 0) {
+    lines.push(`Sumber faktor emisi: ${escapeHtml(summarizeEmissionSources(emissionSources))}`);
+  }
+  lines.push(`Catatan: ${escapeHtml(ESTIMATE_NOTE_ID)}`);
+  return { blocks: [`<i>${lines.join("\n")}</i>`] };
+}
+
+function htmlUncoveredLine(
+  uncovered: ReadonlyArray<{ food_category: string; waste_kg: number }>,
+): string[] {
+  if (uncovered.length === 0) return [];
+  const list = uncovered
+    .map((u) => `${escapeHtml(u.food_category)} (<b>${formatKg(u.waste_kg)}</b>)`)
+    .join(", ");
+  return [`Tanpa faktor emisi (tidak termasuk CO₂e): ${list}`];
+}
+
+function renderDailyBriefHtml(data: DailyBriefData): string[] {
+  const header = [
+    `<b>${escapeHtml(`Ringkasan Pagi — ${data.outlet_name}`)}</b>`,
+    `<i>Tanggal data: ${data.business_date} · Rencana prep: ${data.target_date}</i>`,
+  ].join("\n");
+  const sections: HtmlSection[] = [];
+
+  const notices: string[] = [];
+  if (data.gaps.some((g) => g.type === "no_waste_logged")) {
+    notices.push(
+      "• Belum ada catatan waste untuk kemarin. Mohon catat waste kemarin melalui Kitchen Copilot agar laporan akurat.",
+    );
+  }
+  for (const degraded of data.degraded_steps) notices.push(`• ${escapeHtml(degraded.notice)}`);
+  if (notices.length > 0) sections.push({ heading: "⚠️ <b>Catatan Penting</b>", blocks: notices });
+
+  sections.push({
+    heading: "🗑️ <b>Waste Kemarin</b>",
+    blocks: [
+      `Biaya: <b>${formatIdr(data.waste.cost_idr)}</b>`,
+      `Berat: <b>${formatKg(data.waste.weight_kg)}</b> (${data.waste.entries} entri)`,
+      `CO₂e: <b>${formatCo2e(data.waste.co2e_kg_estimate)}</b> (estimasi)`,
+      ...htmlUncoveredLine(data.waste.uncovered_categories),
+    ],
+  });
+
+  sections.push({
+    heading: "📈 <b>Lonjakan Waste</b>",
+    spaced: true,
+    blocks:
+      data.spikes.length === 0
+        ? ["Tidak ada lonjakan waste kemarin."]
+        : data.spikes.map(
+            (spike) =>
+              `<b>${escapeHtml(spike.item_name)}</b>: <b>${formatKg(spike.waste_kg)}</b> (rata-rata <b>${formatKg(spike.average_kg)}</b> dari ${spike.days_counted} hari)\n<i>${escapeHtml(clipFreeText(spikeEvidence(spike)))}</i>`,
+          ),
+  });
+
+  const recBlocks: string[] = [];
+  if (data.recommendations.length === 0) {
+    recBlocks.push("Belum ada rekomendasi prep untuk hari ini.");
+  } else {
+    const commonReason = sharedReason(data.recommendations.map((r) => r.reason));
+    if (commonReason !== undefined) {
+      recBlocks.push(`<i>Alasan (semua item): ${escapeHtml(clipFreeText(commonReason))}</i>`);
+    }
+    for (const rec of data.recommendations) {
+      const details = [`biasa <b>${rec.usual_prep_qty} porsi</b>`, formatChangePct(rec.change_pct)];
+      if (rec.confidence !== null) {
+        details.push(`keyakinan ${formatConfidencePct(rec.confidence)}`);
+      }
+      const lines = [
+        `<b>${escapeHtml(rec.item_name)}</b>: <b>${rec.prep_qty} porsi</b>${rec.requires_approval ? " 🔔 perlu persetujuan" : ""}`,
+        details.join(" · "),
+      ];
+      if (commonReason === undefined) lines.push(`<i>${escapeHtml(clipFreeText(rec.reason))}</i>`);
+      recBlocks.push(lines.join("\n"));
+    }
+    if (data.pending_approval_count > 0) {
+      recBlocks.push(
+        `⏳ Menunggu persetujuan: ${data.pending_approval_count} item (perubahan &gt;30%).`,
+      );
+    }
+  }
+  sections.push({
+    heading: `🍳 <b>Rekomendasi Prep (${data.target_date})</b>`,
+    spaced: true,
+    blocks: recBlocks,
+  });
+
+  sections.push(htmlFooter(data.waste.emission_sources));
+  return packHtmlParts(header, sections);
+}
+
+function renderDailyBrief(data: DailyBriefData): RenderedReport {
   const title = `Ringkasan Pagi — ${data.outlet_name}`;
   const subtitle = `Tanggal data: ${data.business_date} | Rencana prep: ${data.target_date}`;
   const sections: ReportSection[] = [];
@@ -244,7 +347,10 @@ function renderDailyBrief(data: DailyBriefData): { bodyText: string; bodyMarkdow
   }
   sections.push({ heading: `Rekomendasi Prep (${data.target_date})`, lines: recLines });
 
-  return formatReportDocument(title, subtitle, sections);
+  return {
+    ...formatReportDocument(title, subtitle, sections),
+    bodyHtml: renderDailyBriefHtml(data),
+  };
 }
 
 function formatReportDocument(
@@ -267,7 +373,66 @@ function formatReportDocument(
   return { bodyText, bodyMarkdown };
 }
 
-function renderWeeklyReport(data: WeeklyReportData): { bodyText: string; bodyMarkdown: string } {
+function renderWeeklyReportHtml(data: WeeklyReportData): string[] {
+  const header = [
+    `<b>${escapeHtml(`Laporan Mingguan Pemilik — ${data.outlet_name}`)}</b>`,
+    `<i>Periode: ${data.period_start} s.d. ${data.period_end} (${data.iso_week})</i>`,
+  ].join("\n");
+  const sections: HtmlSection[] = [];
+
+  sections.push({
+    heading: "🗑️ <b>Waste Minggu Ini</b>",
+    blocks: [
+      `Biaya: <b>${formatIdr(data.waste.cost_idr)}</b>`,
+      `Berat: <b>${formatKg(data.waste.weight_kg)}</b> (${data.waste.entries} entri)`,
+      `CO₂e: <b>${formatCo2e(data.waste.co2e_kg_estimate)}</b> (estimasi)`,
+      ...htmlUncoveredLine(data.waste.uncovered_categories),
+    ],
+  });
+
+  sections.push({
+    heading: "🎯 <b>5 Menu Prioritas untuk Diperbaiki</b>",
+    spaced: true,
+    blocks:
+      data.top_items.length === 0
+        ? ["Tidak ada catatan waste pada minggu ini."]
+        : data.top_items.map((item, idx) => {
+            const uncovered = item.co2e_uncovered ? " (kategori belum tercakup faktor emisi)" : "";
+            return [
+              `<b>${idx + 1}. ${escapeHtml(item.item_name)}</b>`,
+              `<b>${formatIdr(item.cost_idr)}</b> · <b>${formatKg(item.waste_kg)}</b> · <b>${formatCo2e(item.co2e_kg_estimate)}</b> (estimasi)${uncovered} · Penyebab utama: ${escapeHtml(causeLabel(item.primary_cause))}`,
+            ].join("\n");
+          }),
+  });
+
+  sections.push({
+    heading: "🔁 <b>Penyebab Waste Berulang</b>",
+    blocks:
+      data.recurring_causes.length === 0
+        ? ["Tidak ada penyebab waste tercatat pada minggu ini."]
+        : data.recurring_causes.map(
+            (cause) =>
+              `• ${escapeHtml(causeLabel(cause.cause))}: <b>${formatIdr(cause.cost_idr)}</b> (<b>${formatKg(cause.waste_kg)}</b>)`,
+          ),
+  });
+
+  sections.push({
+    heading: "📈 <b>Lonjakan Waste Minggu Ini</b>",
+    spaced: true,
+    blocks:
+      data.spikes.length === 0
+        ? ["Tidak ada lonjakan waste yang tercatat pada minggu ini."]
+        : data.spikes.map(
+            (spike) =>
+              `<b>${escapeHtml(spike.item_name)}</b> (${spike.business_date}): <b>${formatKg(spike.waste_kg)}</b> (rata-rata <b>${formatKg(spike.average_kg)}</b> dari ${spike.days_counted} hari)\n<i>${escapeHtml(clipFreeText(spikeEvidence(spike)))}</i>`,
+          ),
+  });
+
+  sections.push(htmlFooter(data.waste.emission_sources));
+  return packHtmlParts(header, sections);
+}
+
+function renderWeeklyReport(data: WeeklyReportData): RenderedReport {
   const title = `Laporan Mingguan Pemilik — ${data.outlet_name}`;
   const subtitle = `Periode: ${data.period_start} s.d. ${data.period_end} (${data.iso_week})`;
   const sections: ReportSection[] = [];
@@ -333,7 +498,10 @@ function renderWeeklyReport(data: WeeklyReportData): { bodyText: string; bodyMar
   }
   sections.push({ heading: "Lonjakan Waste Minggu Ini", lines: spikeLines });
 
-  return formatReportDocument(title, subtitle, sections);
+  return {
+    ...formatReportDocument(title, subtitle, sections),
+    bodyHtml: renderWeeklyReportHtml(data),
+  };
 }
 
 export type ReportKnowledge = {
@@ -441,7 +609,7 @@ export function createReportStep(
         gaps: ingest.gaps,
       };
 
-      const { bodyText, bodyMarkdown } = renderDailyBrief(dailyData);
+      const { bodyText, bodyMarkdown, bodyHtml } = renderDailyBrief(dailyData);
 
       const verification = await verifyReportNumbers({
         report: {
@@ -452,6 +620,7 @@ export function createReportStep(
           periodEnd: run.businessDate,
           bodyText,
           bodyMarkdown,
+          bodyHtml,
           structuredData: dailyData,
         },
         db,
@@ -478,6 +647,7 @@ export function createReportStep(
           periodEnd: run.businessDate,
           bodyMarkdown,
           bodyText,
+          bodyHtml,
           structuredData: dailyData,
           verifiedAt: dailyVerifiedAt,
           ragIngestedAt: null,
@@ -677,6 +847,7 @@ export function createReportStep(
             periodEnd: weekWindow.to,
             bodyText: weeklyRendered.bodyText,
             bodyMarkdown: weeklyRendered.bodyMarkdown,
+            bodyHtml: weeklyRendered.bodyHtml,
             structuredData: weeklyData,
           },
           db,
@@ -702,6 +873,7 @@ export function createReportStep(
           periodEnd: weekWindow.to,
           bodyMarkdown: weeklyRendered.bodyMarkdown,
           bodyText: weeklyRendered.bodyText,
+          bodyHtml: weeklyRendered.bodyHtml,
           structuredData: weeklyData,
           verifiedAt: weeklyVerifiedAt,
           ragIngestedAt: null,
