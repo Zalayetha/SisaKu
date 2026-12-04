@@ -2,6 +2,7 @@
 
 - Date: 2026-11-30
 - Status: accepted
+- Extended by: [0026: Telegram HTML formatting for the morning brief and weekly report](0026-telegram-html-report-delivery.md)
 
 ## Context
 

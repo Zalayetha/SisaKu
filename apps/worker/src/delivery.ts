@@ -20,6 +20,7 @@ import {
   type FailedRunAlertJobData,
 } from "./failure-alert";
 import { finishedJobOptions, queueOptions, type PipelineRedis } from "./queue";
+import { htmlToPlainText } from "./report-html";
 import type { DailyBriefData } from "./report";
 import type { Db } from "./runs";
 import { within } from "./within";
@@ -31,10 +32,32 @@ export const DELIVERY_ATTEMPTS = 4;
 const DELIVERY_BACKOFF_MS = 10_000;
 const DELIVERY_STOP_WAIT_MS = 15_000;
 
-export type TelegramMessage = {
-  readonly text: string;
-  readonly actions?: readonly ApprovalCardAction[];
-};
+/**
+ * A message for the `TelegramSender`. `format: "html"` sends the text as Telegram HTML (ADR 0026)
+ * and carries no buttons; otherwise the text is shown as written and may carry actions.
+ */
+export type TelegramMessage =
+  | {
+      readonly text: string;
+      readonly actions?: readonly ApprovalCardAction[];
+      readonly format?: undefined;
+    }
+  | {
+      readonly text: string;
+      readonly actions?: never;
+      readonly format: "html";
+    };
+
+/**
+ * Telegram refused a formatted message (`400 can't parse entities` or `message is too long`), so
+ * sending it again unchanged cannot help.
+ */
+export class TelegramFormatError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TelegramFormatError";
+  }
+}
 
 /** Injectable proactive Telegram sender seam (no polling). */
 export type TelegramSender = {
@@ -120,6 +143,7 @@ export function computeDeliveryDelayMs(options: {
 export function createTelegramSender(
   env: NodeJS.ProcessEnv = process.env,
   log?: (message: string, error?: unknown) => void,
+  options: { readonly fetch?: typeof globalThis.fetch } = {},
 ): TelegramSender | undefined {
   const warn = log ?? ((message, error) => console.warn(message, error ?? ""));
   const token = env.TELEGRAM_BOT_TOKEN?.trim();
@@ -128,13 +152,20 @@ export function createTelegramSender(
     return undefined;
   }
 
+  const fetchImpl = options.fetch ?? globalThis.fetch;
   const channel = telegram({
     token,
+    ...(options.fetch ? { fetch: options.fetch } : {}),
     onError: (error, context) => warn(`Telegram ${context.operation} error`, error),
   });
 
   return {
     async send(telegramUserId, message) {
+      if (message.format === "html") {
+        // `@anvia/telegram` cannot set parse_mode, so formatted reports go to the Bot API directly.
+        await sendHtmlMessage(fetchImpl, token, telegramUserId, message.text);
+        return;
+      }
       const address: ChannelAddress = {
         platform: "telegram",
         conversationId: telegramUserId,
@@ -149,6 +180,76 @@ export function createTelegramSender(
       });
     },
   };
+}
+
+/** Rate-limit retries per message, as `@anvia/telegram` makes for the messages it sends. */
+const RATE_LIMIT_RETRIES = 3;
+/** How long one `sendMessage` call may take before it is abandoned. */
+const SEND_TIMEOUT_MS = 30_000;
+
+/**
+ * Sends one Telegram HTML message through the Bot API's `sendMessage` (ADR 0026). A 429 is waited
+ * out for Telegram's `retry_after` and tried again, up to `RATE_LIMIT_RETRIES` times.
+ */
+async function sendHtmlMessage(
+  fetchImpl: typeof globalThis.fetch,
+  token: string,
+  chatId: string,
+  text: string,
+): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text, parse_mode: "HTML" }),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+    // Telegram answers 200 only when it sent the message; an unreadable body must not resend it.
+    if (response.ok) return;
+    const body = (await response.json().catch(() => ({}))) as {
+      description?: string;
+      parameters?: { retry_after?: number };
+    };
+    // Never put the token (part of the URL) in the error.
+    const description = body.description ?? response.statusText;
+    if (response.status === 429 && attempt < RATE_LIMIT_RETRIES) {
+      const waitSeconds = body.parameters?.retry_after ?? 1;
+      await new Promise((resolve) => setTimeout(resolve, waitSeconds * 1000));
+      continue;
+    }
+    if (response.status === 400 && /can't parse entities|message is too long/i.test(description)) {
+      throw new TelegramFormatError(`Telegram sendMessage rejected the HTML: ${description}`);
+    }
+    throw new Error(`Telegram sendMessage failed (${response.status}): ${description}`);
+  }
+}
+
+/**
+ * Sends a report's messages in order. If Telegram rejects one's HTML, that message and the rest go
+ * out with the tags removed: the same layout, already verified as this plain text, and nothing
+ * already sent is repeated. A rendering bug never costs the reader the report (ADR 0026).
+ */
+async function sendReportMessages(
+  sender: TelegramSender,
+  telegramUserId: string,
+  messages: readonly TelegramMessage[],
+  onFormatRejected: (error: TelegramFormatError) => void,
+): Promise<void> {
+  let plain = false;
+  for (const message of messages) {
+    if (plain && message.format === "html") {
+      await sender.send(telegramUserId, { text: htmlToPlainText(message.text) });
+      continue;
+    }
+    try {
+      await sender.send(telegramUserId, message);
+    } catch (error) {
+      if (!(error instanceof TelegramFormatError) || message.format !== "html") throw error;
+      onFormatRejected(error);
+      plain = true;
+      await sender.send(telegramUserId, { text: htmlToPlainText(message.text) });
+    }
+  }
 }
 
 function messageOf(error: unknown): string {
@@ -225,6 +326,7 @@ export async function deliverReport(options: {
       kind: reports.kind,
       businessDate: reports.businessDate,
       bodyText: reports.bodyText,
+      bodyHtml: reports.bodyHtml,
       structuredData: reports.structuredData,
     })
     .from(reports)
@@ -330,6 +432,12 @@ export async function deliverReport(options: {
     }
   }
 
+  // Reports persisted before HTML delivery have no `body_html` and go out as plain text (ADR 0026).
+  const reportMessages: TelegramMessage[] =
+    report.bodyHtml && report.bodyHtml.length > 0
+      ? report.bodyHtml.map((text) => ({ text, format: "html" as const }))
+      : [{ text: report.bodyText }];
+
   let failedCount = 0;
   for (const recipient of recipients) {
     const existing = existingByUser.get(recipient.id);
@@ -337,7 +445,12 @@ export async function deliverReport(options: {
 
     const nextAttempts = (existing?.attempts ?? 0) + 1;
     try {
-      await sender.send(recipient.telegramUserId, { text: report.bodyText });
+      await sendReportMessages(sender, recipient.telegramUserId, reportMessages, (error) =>
+        warn(
+          `Telegram rejected the HTML of report ${report.id}; sending the rest without formatting.`,
+          error,
+        ),
+      );
       for (const card of approvalCards) {
         await sender.send(recipient.telegramUserId, card);
       }

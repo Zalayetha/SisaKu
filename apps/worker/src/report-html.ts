@@ -25,10 +25,14 @@ export function clipFreeText(text: string): string {
   return `${(lastSpace > 0 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
 }
 
-/** The text Telegram shows for an HTML message: tags removed and entities decoded. */
+/**
+ * The text Telegram shows for an HTML message: the renderer's tags removed and entities decoded.
+ * Only `<b>` and `<i>` are removed, so a stray `<` in the text (the usual reason Telegram rejects
+ * the HTML) never takes the reader's words with it.
+ */
 export function htmlToPlainText(html: string): string {
   return html
-    .replace(/<[^>]*>/g, "")
+    .replace(/<\/?[bi]>/g, "")
     .replaceAll("&lt;", "<")
     .replaceAll("&gt;", ">")
     .replaceAll("&quot;", '"')
