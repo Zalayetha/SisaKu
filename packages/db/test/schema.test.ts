@@ -20,6 +20,14 @@ const tables = async (pool: pg.Pool) =>
     )
   ).rows.map((r) => r.table_name);
 
+const columns = async (pool: pg.Pool, table: string) =>
+  (
+    await pool.query(
+      "select column_name from information_schema.columns where table_schema='public' and table_name=$1 order by 1",
+      [table],
+    )
+  ).rows.map((r) => r.column_name);
+
 const enumValues = async (pool: pg.Pool, typeName: string) =>
   (
     await pool.query(
@@ -73,17 +81,13 @@ it.skipIf(!url)(
             ]),
           ),
       ).rejects.toThrow();
+      expect(await columns(pool, "reports")).toContain("body_html");
+      // `down` rolls back only the latest migration (0009 adds reports.body_html).
       run("down");
-      expect(await tables(pool)).not.toContain("report_deliveries");
-      expect(await enumValues(pool, "report_delivery_status")).toEqual([]);
-      run("up");
+      expect(await columns(pool, "reports")).not.toContain("body_html");
       expect(await tables(pool)).toContain("report_deliveries");
-      expect(await enumValues(pool, "report_delivery_status")).toEqual([
-        "pending",
-        "sent",
-        "skipped",
-        "failed",
-      ]);
+      run("up");
+      expect(await columns(pool, "reports")).toContain("body_html");
       run("reset");
       expect(await tables(pool)).toEqual([]);
       run("up");

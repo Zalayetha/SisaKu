@@ -1,0 +1,1 @@
+ALTER TABLE "reports" ADD COLUMN "body_html" text[];

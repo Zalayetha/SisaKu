@@ -318,6 +318,11 @@ export const reports = pgTable(
     periodEnd: date("period_end").notNull(),
     bodyMarkdown: text("body_markdown").notNull(),
     bodyText: text("body_text").notNull(),
+    /**
+     * Telegram HTML parts, each a run of whole sections within Telegram's 4096-character limit and
+     * sent in order. Null for reports persisted before HTML delivery, which send `body_text` (ADR 0026).
+     */
+    bodyHtml: text("body_html").array(),
     structuredData: jsonb("structured_data").notNull(),
     verifiedAt: timestamp("verified_at", { withTimezone: true }),
     ragIngestedAt: timestamp("rag_ingested_at", { withTimezone: true }),
