@@ -118,7 +118,8 @@ export function createTelegramService(options: {
     result: Extract<TurnResult, { type: "reply" }>,
     address: ChannelAddress,
   ): Promise<string | undefined> {
-    if (result.format === "markdown" && options.sendHtml && !result.actions) {
+    // The direct sender takes a chat id only, so a reply in a forum topic stays on the channel.
+    if (result.format === "markdown" && options.sendHtml && !result.actions && !address.threadId) {
       const html = markdownToTelegramHtml(result.text);
       try {
         return await options.sendHtml(address.conversationId, html);

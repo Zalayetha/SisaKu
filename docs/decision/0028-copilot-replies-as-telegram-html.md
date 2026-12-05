@@ -28,7 +28,8 @@ shared); nothing there is replaced.
   prevent; rule 13 asks the model not to write tables, headings or code blocks in the first place.
 - **Only the model's own words.** A reply marked `format: "markdown"` (the agent's answer) is
   rendered. Waste cards, approval replies, fixed texts and anything carrying buttons go out as
-  written, as before.
+  written, as before. So does a reply in a forum topic, since the direct sender takes a chat id
+  only; the Copilot answers direct chats today.
 - **Shared sender.** The worker's Bot API `sendMessage` call with `parse_mode: "HTML"`, its 429
   retry, and `TelegramFormatError` move to `@sisaku/shared` (`sendTelegramHtml`), which both apps
   use. It now returns the message id and turns link previews off, so a cited PDF does not add a
@@ -43,6 +44,10 @@ shared); nothing there is replaced.
   methodology and weekly reports are internal and get a title only. Rule 12 now asks for one last
   "Sumber:" line with each title once, as a link when there is a URL, and never chunk ids, file
   names or URLs a tool did not return.
+- **Same sources for the spike investigator.** `search_knowledge` is shared with the nightly
+  pipeline's spike investigator (ADR 0018), so its rules 5 and 7 also switch from `chunk_id` and
+  `source_ref` to `source_title` (version `2026-12-05.1`). Its evidence is pasted into the morning
+  brief, where a readable title fits better than a chunk id.
 - **Brevity.** Rule 3 asks for an answer-first reply with no preamble, recap or offer of more help.
   There is no hard length cap.
 
@@ -54,4 +59,5 @@ shared); nothing there is replaced.
 - Chat history keeps the model's Markdown, not the HTML, so the model sees what it wrote.
 - A new source with a public URL needs an entry in `describeSource`. A test checks the recipe
   titles against `corpora/recipes`.
-- Copilot instructions moved to `2026-12-05.1` (`INSTRUCTIONS-CHANGELOG.md`).
+- Copilot instructions moved to `2026-12-05.1` (`INSTRUCTIONS-CHANGELOG.md`), and the spike
+  investigator's to `2026-12-05.1` (`SPIKE-INVESTIGATOR-CHANGELOG.md`).

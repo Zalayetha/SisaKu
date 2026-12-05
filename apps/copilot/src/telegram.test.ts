@@ -158,6 +158,26 @@ describe("Telegram service", () => {
     expect(logs).toEqual(["Telegram rejected a reply's HTML; sending it unformatted"]);
   });
 
+  it("keeps a reply in a forum topic on the channel, which knows the thread", async () => {
+    const html: string[] = [];
+    const event = message("kenapa?");
+    const inTopic = {
+      ...event,
+      conversation: { ...event.conversation, threadId: "7" },
+    } as ChannelEvent;
+    const { channel } = await run(
+      () => ({ type: "reply", text: "Waste **rendang** naik.", format: "markdown" }),
+      [inTopic],
+      undefined,
+      async (_, text) => {
+        html.push(text);
+        return "html-1";
+      },
+    );
+    expect(html).toEqual([]);
+    expect(channel.texts()).toEqual(["Waste **rendang** naik."]);
+  });
+
   it("sends fixed texts as written even when HTML sending is available", async () => {
     const html: string[] = [];
     const { channel } = await run(
