@@ -33,13 +33,13 @@ The pre-commit hook runs `pnpm lint` and `pnpm typecheck`. CI (`.github/workflow
 
 ## Run on the VM
 
-pm2 keeps the Copilot, the worker and Bull Board running (ADR 0027). Start the infrastructure first, since the apps exit without Postgres and Redis:
+pm2 keeps the Copilot, the worker, Bull Board and the HTTP MCP servers running (ADR 0027). Set `KITCHEN_MCP_URL`, `IMPACT_MCP_URL`, both `*_MCP_TOKEN` (`openssl rand -hex 32`) and `MCP_SSRF_PROTECTION=disabled` in `.env` so the apps use them. Start the infrastructure first, since the apps exit without Postgres and Redis:
 
 ```sh
 docker compose up -d
 (cd infra/lens && docker compose up -d)
 npm i -g pm2
-pm2 start ecosystem.config.cjs   # copilot, worker, board
+pm2 start ecosystem.config.cjs   # kitchen-mcp, impact-mcp, copilot, worker, board
 pm2 startup && pm2 save           # run the sudo command `pm2 startup` prints, then save
 pm2 install pm2-logrotate
 ```
