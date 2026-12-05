@@ -3,13 +3,9 @@
  * sections, and turning the HTML back into plain text for number verification.
  */
 
-/** Telegram's limit on one message's text, in characters. */
-export const TELEGRAM_MESSAGE_LIMIT = 4096;
+import { escapeHtml, TELEGRAM_MESSAGE_LIMIT } from "@sisaku/shared";
 
-/** Escapes free text for Telegram HTML, which needs only `&`, `<` and `>` escaped. */
-export function escapeHtml(text: string): string {
-  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-}
+export { escapeHtml, TELEGRAM_MESSAGE_LIMIT };
 
 /**
  * The longest a spike explanation or recommendation reason may run in a Telegram message. It keeps

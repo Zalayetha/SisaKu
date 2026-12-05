@@ -11,6 +11,33 @@ of `COPILOT_INSTRUCTIONS`) matches the current text, so an edit without a new ve
 failure message prints the new fingerprint. Tool descriptions are not fingerprinted: bump the
 version for those by hand.
 
+## 2026-12-05.1
+
+- Date: 2026-12-05
+- Issue: none (Telegram formatting feedback; ADR 0028)
+- Fingerprint: `5c27f802379984f4`
+- Changed, rule 3: "Keep replies short and plain: this is a chat on a phone." → "Keep replies
+  brief, with no filler: this is a chat on a phone. Answer first; do not restate the question,
+  explain what you are about to do, or end with a summary or an offer of more help."
+- Changed, rule 12: "Cite both chunk_id and source_ref for every claim backed by retrieved
+  chunks." → "Cite the sources you used once, on a last line starting "Sumber:" (in English,
+  "Source:"), giving each source_title once: as a Markdown link [source_title](source_url) when the
+  chunk has a source_url, otherwise as plain text. Never show chunk_id, source_ref, file names, or a
+  URL a tool did not return."
+- Added, rule 13: "Formatting: your reply is shown in Telegram, which shows only light Markdown.
+  Use **bold** sparingly, for the key number or item name; _italic_ if needed; and "- " bullets for
+  a list. Never use tables, headings, or code blocks: give several items or figures as one short
+  bullet each."
+- Changed tool, `search_knowledge`: each chunk now carries `source_title` and, for a published
+  document, `source_url`; the description says to cite those, and the untrusted-data notice says
+  "cite sources by source_title (with source_url when given)" instead of "cite chunk_id and
+  source_ref".
+- Why: in Telegram, replies showed raw `**` and Markdown tables, citations were raw chunk ids and
+  file names with no real link, and answers were wordy. Replies are now rendered as Telegram HTML
+  (ADR 0028), so the model is told to write only the Markdown that renderer handles well.
+- Eval to move: none directly; the report and tool-call evals should not move. Check reply length
+  and formatting by hand in Lens traces.
+
 ## 2026-11-30.1
 
 - Date: 2026-11-30

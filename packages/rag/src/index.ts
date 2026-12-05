@@ -4,5 +4,6 @@ export * from "./corpora";
 export * from "./ingest";
 export * from "./ingest-report";
 export * from "./search-knowledge";
+export * from "./sources";
 export * from "./store";
 export * from "./types";

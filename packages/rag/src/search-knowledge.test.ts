@@ -76,7 +76,9 @@ describe("createSearchKnowledgeTool", () => {
         chunk_id: "emission_factors:owid-ipcc-methodology.md#beef",
         corpus: "emission_factors",
         source_ref: "owid-ipcc-methodology.md#beef",
+        source_title: "Metodologi CO₂e SisaKu",
       });
+      expect(result.chunks[0]).not.toHaveProperty("source_url");
       expect(typeof result.chunks[0]?.score).toBe("number");
       expect(result.chunks[0]?.content).toContain("99.48");
     } else {

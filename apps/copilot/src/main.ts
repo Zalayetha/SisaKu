@@ -1,6 +1,7 @@
 import { connectMcpServers, createLens, createModel } from "@sisaku/agents";
 import { createDb } from "@sisaku/db";
 import { telegram } from "@anvia/telegram";
+import { sendTelegramHtml } from "@sisaku/shared";
 import { sql } from "drizzle-orm";
 import { createChartRenderer } from "./charts/render";
 import { ChatHistory } from "./history";
@@ -28,6 +29,7 @@ const service = createTelegramService({
     token,
     onError: (error, context) => console.error(`Telegram ${context.operation} error`, error),
   }),
+  sendHtml: (chatId, text) => sendTelegramHtml({ token, chatId, text }),
   handleTurn: createTurnHandler({
     lookupUser: createUserLookup(db),
     db,

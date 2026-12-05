@@ -8,7 +8,12 @@ import {
   reports,
   users,
 } from "@sisaku/db";
-import { renderApprovalCard, type ApprovalCardAction } from "@sisaku/shared";
+import {
+  renderApprovalCard,
+  sendTelegramHtml,
+  TelegramFormatError,
+  type ApprovalCardAction,
+} from "@sisaku/shared";
 import { Queue, Worker, type Job } from "bullmq";
 import { and, asc, eq, isNotNull } from "drizzle-orm";
 import * as z from "zod";
@@ -48,16 +53,7 @@ export type TelegramMessage =
       readonly format: "html";
     };
 
-/**
- * Telegram refused a formatted message (`400 can't parse entities` or `message is too long`), so
- * sending it again unchanged cannot help.
- */
-export class TelegramFormatError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "TelegramFormatError";
-  }
-}
+export { TelegramFormatError };
 
 /** Injectable proactive Telegram sender seam (no polling). */
 export type TelegramSender = {
@@ -163,7 +159,12 @@ export function createTelegramSender(
     async send(telegramUserId, message) {
       if (message.format === "html") {
         // `@anvia/telegram` cannot set parse_mode, so formatted reports go to the Bot API directly.
-        await sendHtmlMessage(fetchImpl, token, telegramUserId, message.text);
+        await sendTelegramHtml({
+          fetch: fetchImpl,
+          token,
+          chatId: telegramUserId,
+          text: message.text,
+        });
         return;
       }
       const address: ChannelAddress = {
@@ -180,48 +181,6 @@ export function createTelegramSender(
       });
     },
   };
-}
-
-/** Rate-limit retries per message, as `@anvia/telegram` makes for the messages it sends. */
-const RATE_LIMIT_RETRIES = 3;
-/** How long one `sendMessage` call may take before it is abandoned. */
-const SEND_TIMEOUT_MS = 30_000;
-
-/**
- * Sends one Telegram HTML message through the Bot API's `sendMessage` (ADR 0026). A 429 is waited
- * out for Telegram's `retry_after` and tried again, up to `RATE_LIMIT_RETRIES` times.
- */
-async function sendHtmlMessage(
-  fetchImpl: typeof globalThis.fetch,
-  token: string,
-  chatId: string,
-  text: string,
-): Promise<void> {
-  for (let attempt = 0; ; attempt += 1) {
-    const response = await fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ chat_id: chatId, text, parse_mode: "HTML" }),
-      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
-    });
-    // Telegram answers 200 only when it sent the message; an unreadable body must not resend it.
-    if (response.ok) return;
-    const body = (await response.json().catch(() => ({}))) as {
-      description?: string;
-      parameters?: { retry_after?: number };
-    };
-    // Never put the token (part of the URL) in the error.
-    const description = body.description ?? response.statusText;
-    if (response.status === 429 && attempt < RATE_LIMIT_RETRIES) {
-      const waitSeconds = body.parameters?.retry_after ?? 1;
-      await new Promise((resolve) => setTimeout(resolve, waitSeconds * 1000));
-      continue;
-    }
-    if (response.status === 400 && /can't parse entities|message is too long/i.test(description)) {
-      throw new TelegramFormatError(`Telegram sendMessage rejected the HTML: ${description}`);
-    }
-    throw new Error(`Telegram sendMessage failed (${response.status}): ${description}`);
-  }
 }
 
 /**

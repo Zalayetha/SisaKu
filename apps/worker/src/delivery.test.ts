@@ -244,7 +244,12 @@ describe("createTelegramSender", () => {
     expect(calls).toEqual([
       {
         method: "sendMessage",
-        body: { chat_id: "123", text: "<b>Ringkasan Pagi</b>", parse_mode: "HTML" },
+        body: {
+          chat_id: "123",
+          text: "<b>Ringkasan Pagi</b>",
+          parse_mode: "HTML",
+          link_preview_options: { is_disabled: true },
+        },
       },
     ]);
   });

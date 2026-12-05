@@ -4,6 +4,8 @@ import {
   type ChannelAddress,
   type ChannelEvent,
 } from "@anvia/channel";
+import { TelegramFormatError } from "@sisaku/shared";
+import { markdownToTelegramHtml, telegramHtmlToPlainText } from "./reply-html";
 import type { TurnIO, TurnResult } from "./turn";
 
 /** Sent when a reply or a tapped card's update could not be delivered, instead of silence (#53). */
@@ -18,6 +20,11 @@ export const DELIVERY_FAILED_TEXT = "Maaf, balasan gagal terkirim. Coba kirim la
 export function createTelegramService(options: {
   channel: Channel;
   handleTurn: (event: ChannelEvent, io: TurnIO) => Promise<TurnResult>;
+  /**
+   * Sends Telegram HTML to a chat and returns the message id (ADR 0028). The channel cannot set
+   * parse_mode; without this, model replies go out as written.
+   */
+  sendHtml?: (chatId: string, html: string) => Promise<string | undefined>;
   log?: (message: string, error?: unknown) => void;
 }) {
   const log = options.log ?? ((message, error) => console.error(message, error ?? ""));
@@ -78,12 +85,8 @@ export function createTelegramService(options: {
     }
     if (result.type === "edit") result.onDelivered?.(resentId);
     if (result.type === "reply") {
-      const sent = await sendChannelMessage({
-        channel,
-        address,
-        message: { text: result.text, ...(result.actions ? { actions: result.actions } : {}) },
-      });
-      result.onDelivered?.(sent.at(-1)?.id);
+      const sentId = await sendReply(result, address);
+      result.onDelivered?.(sentId);
       // The chart follows the text; the text is already delivered, so a failure only logs.
       if (result.chart) {
         await sendChannelMessage({
@@ -104,6 +107,38 @@ export function createTelegramService(options: {
         }).catch((error: unknown) => log("Failed to send a chart", error));
       }
     }
+  }
+
+  /**
+   * Sends a reply's text and returns the id of its last message. The model's Markdown goes out as
+   * Telegram HTML; if Telegram rejects that HTML (or it is too long for one message), the same
+   * words go out unformatted through the channel, which splits long text (ADR 0028).
+   */
+  async function sendReply(
+    result: Extract<TurnResult, { type: "reply" }>,
+    address: ChannelAddress,
+  ): Promise<string | undefined> {
+    if (result.format === "markdown" && options.sendHtml && !result.actions) {
+      const html = markdownToTelegramHtml(result.text);
+      try {
+        return await options.sendHtml(address.conversationId, html);
+      } catch (error) {
+        if (!(error instanceof TelegramFormatError)) throw error;
+        log("Telegram rejected a reply's HTML; sending it unformatted", error);
+        const sent = await sendChannelMessage({
+          channel,
+          address,
+          message: { text: telegramHtmlToPlainText(html) },
+        });
+        return sent.at(-1)?.id;
+      }
+    }
+    const sent = await sendChannelMessage({
+      channel,
+      address,
+      message: { text: result.text, ...(result.actions ? { actions: result.actions } : {}) },
+    });
+    return sent.at(-1)?.id;
   }
 
   return {

@@ -6,6 +6,7 @@ import type {
   ChannelMessage,
   SentChannelMessage,
 } from "@anvia/channel";
+import { TelegramFormatError } from "@sisaku/shared";
 import { describe, expect, it } from "vitest";
 import { createTelegramService, DELIVERY_FAILED_TEXT } from "./telegram";
 import type { TurnResult } from "./turn";
@@ -79,11 +80,13 @@ async function run(
   results: (event: ChannelEvent) => TurnResult | Promise<TurnResult>,
   events: ChannelEvent[],
   channel = new FakeChannel(),
+  sendHtml?: (chatId: string, html: string) => Promise<string | undefined>,
 ) {
   const logs: string[] = [];
   const service = createTelegramService({
     channel,
     handleTurn: async (event) => results(event),
+    ...(sendHtml ? { sendHtml } : {}),
     log: (m) => logs.push(m),
   });
   await service.start();
@@ -111,6 +114,63 @@ describe("Telegram service", () => {
       },
     ]);
     expect(sentId).toBe("sent-1");
+  });
+
+  it("sends the model's Markdown as Telegram HTML and reports its message id", async () => {
+    const html: { chatId: string; html: string }[] = [];
+    let sentId: string | undefined;
+    const { channel } = await run(
+      () => ({
+        type: "reply",
+        text: "Waste **rendang** naik.",
+        format: "markdown",
+        onDelivered: (id) => (sentId = id),
+      }),
+      [message("kenapa?")],
+      undefined,
+      async (chatId, text) => {
+        html.push({ chatId, html: text });
+        return "html-1";
+      },
+    );
+    expect(html).toEqual([{ chatId: "chat-1", html: "Waste <b>rendang</b> naik." }]);
+    expect(channel.sent).toEqual([]);
+    expect(sentId).toBe("html-1");
+  });
+
+  it("sends the reply unformatted when Telegram rejects its HTML", async () => {
+    let sentId: string | undefined;
+    const { channel, logs } = await run(
+      () => ({
+        type: "reply",
+        text: "Lihat [GRASP](https://x.org/g.pdf) dan **ini**",
+        format: "markdown",
+        onDelivered: (id) => (sentId = id),
+      }),
+      [message("sumber?")],
+      undefined,
+      async () => {
+        throw new TelegramFormatError("can't parse entities");
+      },
+    );
+    expect(channel.texts()).toEqual(["Lihat GRASP (https://x.org/g.pdf) dan ini"]);
+    expect(sentId).toBe("sent-1");
+    expect(logs).toEqual(["Telegram rejected a reply's HTML; sending it unformatted"]);
+  });
+
+  it("sends fixed texts as written even when HTML sending is available", async () => {
+    const html: string[] = [];
+    const { channel } = await run(
+      () => ({ type: "reply", text: "Kirim foto atau **teks** saja." }),
+      [message("x")],
+      undefined,
+      async (_, text) => {
+        html.push(text);
+        return "html-1";
+      },
+    );
+    expect(html).toEqual([]);
+    expect(channel.texts()).toEqual(["Kirim foto atau **teks** saja."]);
   });
 
   it("edits an older card before replying, and still replies when that edit fails", async () => {
