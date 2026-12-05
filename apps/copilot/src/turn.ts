@@ -43,6 +43,11 @@ export type TurnResult =
   | {
       type: "reply";
       text: string;
+      /**
+       * "markdown" for the model's own words: the channel renders them as Telegram HTML
+       * (ADR 0028). Fixed texts and cards are sent as written.
+       */
+      format?: "markdown";
       actions?: readonly ChannelAction[];
       /** A chart to send as a photo after the text; its title is drawn on it (ADR 0015). */
       chart?: { png: Buffer; title: string };
@@ -362,6 +367,7 @@ export function createTurnHandler(deps: TurnDeps) {
       return {
         type: "reply",
         text: reply,
+        format: "markdown",
         ...(chartTurn.chart ? { chart: chartTurn.chart } : {}),
         onDelivered: () => deps.history.append(historyKey, historyText, reply),
       };

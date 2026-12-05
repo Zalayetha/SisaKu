@@ -38,7 +38,7 @@ const instructionRuns = new Set(runsOf(COPILOT_INSTRUCTIONS));
 /**
  * Names only the instructions and tools use. Waste causes are left out because replies use them,
  * `entry_id` because the chat shows it after a save, and `chunk_id`/`source_ref` because replies
- * cite them for knowledge-backed claims.
+ * cited them for knowledge-backed claims before ADR 0028.
  */
 const ALLOWED_REPLY_NAMES = new Set<string>([
   "entry_id",

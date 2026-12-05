@@ -265,7 +265,12 @@ describe.skipIf(!testDbUrl)("Copilot turn handler", () => {
   it("offers the allowlisted tools and propose_waste_entry, never log_waste or outlet_id", async () => {
     const model = new ScriptedModel([{ text: "Halo!" }]);
     const result = await handler(model, new RecordingObserver())(message("halo"));
-    expect(result).toEqual({ type: "reply", text: "Halo!", onDelivered: expect.any(Function) });
+    expect(result).toEqual({
+      type: "reply",
+      text: "Halo!",
+      format: "markdown",
+      onDelivered: expect.any(Function),
+    });
 
     const tools = model.requests[0]!.tools;
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -378,7 +383,12 @@ describe.skipIf(!testDbUrl)("Copilot turn handler", () => {
   it("still replies when Lens is down", async () => {
     const model = new ScriptedModel([{ text: "Halo!" }]);
     const result = await handler(model, new RecordingObserver(true))(message("halo"));
-    expect(result).toEqual({ type: "reply", text: "Halo!", onDelivered: expect.any(Function) });
+    expect(result).toEqual({
+      type: "reply",
+      text: "Halo!",
+      format: "markdown",
+      onDelivered: expect.any(Function),
+    });
   });
 
   it("remembers earlier messages of the conversation", async () => {
@@ -479,6 +489,7 @@ describe.skipIf(!testDbUrl)("Copilot turn handler", () => {
       expect(result).toEqual({
         type: "reply",
         text: "Limbah naik pada 12 Feb.",
+        format: "markdown",
         chart: { png: Buffer.from("png"), title: "Limbah per hari (kg), 10–12 Feb 2026" },
         onDelivered: expect.any(Function),
       });
@@ -566,6 +577,7 @@ describe.skipIf(!testDbUrl)("Copilot turn handler", () => {
       expect(result).toEqual({
         type: "reply",
         text: "Tidak ada limbah tercatat.",
+        format: "markdown",
         onDelivered: expect.any(Function),
       });
       expect(charts.specs).toHaveLength(0);
@@ -638,6 +650,7 @@ describe.skipIf(!testDbUrl)("Copilot turn handler", () => {
       expect(result).toEqual({
         type: "reply",
         text: "Tanggalnya tidak valid.",
+        format: "markdown",
         onDelivered: expect.any(Function),
       });
       expect(charts.specs).toHaveLength(0);
@@ -654,6 +667,7 @@ describe.skipIf(!testDbUrl)("Copilot turn handler", () => {
       expect(result).toEqual({
         type: "reply",
         text: "Total 1,84 kg.",
+        format: "markdown",
         onDelivered: expect.any(Function),
       });
       expect(model.lastToolResult()).toContain("could not be drawn");
@@ -1458,6 +1472,7 @@ describe.skipIf(!testDbUrl)("Copilot turn handler", () => {
       expect(result).toEqual({
         type: "reply",
         text: "Soto tidak ada di menu outlet ini.",
+        format: "markdown",
         onDelivered: expect.any(Function),
       });
     });
@@ -1483,6 +1498,7 @@ describe.skipIf(!testDbUrl)("Copilot turn handler", () => {
       expect(result).toEqual({
         type: "reply",
         text: "Jumlahnya terlalu besar.",
+        format: "markdown",
         onDelivered: expect.any(Function),
       });
     });

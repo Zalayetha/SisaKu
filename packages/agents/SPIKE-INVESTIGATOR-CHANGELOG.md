@@ -13,6 +13,25 @@ the constant and that its fingerprint (the first 16 hex characters of the SHA-25
 fails; the failure message prints the new fingerprint. The prompt and tool descriptions are not
 fingerprinted: bump the version for those by hand.
 
+## 2026-12-05.1
+
+- Date: 2026-12-05
+- Issue: PR #155 review (ADR 0028)
+- Fingerprint: `51ededcefaba6ab8`
+- Changed, rule 5: "When you rely on a retrieved passage, cite both its chunk_id and source_ref in
+  your evidence." → "When you rely on a retrieved passage, name its source_title in your
+  evidence."
+- Changed, rule 7: evidence "plus chunk_id and source_ref when citing retrieved knowledge" →
+  "plus the source_title of any retrieved passage you rely on".
+- Changed tool, `search_knowledge` (shared with the Copilot): chunks carry `source_title` and, for a
+  published document, `source_url`; the description and untrusted-data notice say to cite
+  `source_title` instead of `chunk_id` and `source_ref`.
+- Why: the shared tool text changed for the Copilot and contradicted rules 5 and 7. The evidence
+  is pasted verbatim into the Bahasa Indonesia morning brief, where a readable title ("SOP: Rice
+  Holding and Batch Scheduling") reads better than a chunk id.
+- Eval to move: report-faithfulness should hold (numbers in a source title appear in the tool
+  result it came from); check cited evidence by hand in the brief.
+
 ## 2026-12-01.2
 
 - Date: 2026-12-01
